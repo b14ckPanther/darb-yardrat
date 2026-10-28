@@ -692,7 +692,7 @@ export class Game {
         this.targets.length === 0
           ? 'no ki signature in reach'
           : this.run.ki < KI.transmissionCost
-            ? 'not enough ki · hold C to power up'
+            ? 'not enough ki · hold Shift to power up'
             : '← → choose a ki signature · release to teleport'
       this.hud.transmit(true, this.targets.map((t) => this.toScreen(t.pos)), this.selected, hint)
     }
@@ -761,7 +761,7 @@ export class Game {
     if (a.superPressed && !this.wave && this.transforming <= 0) {
       if (this.superMode) this.revert()
       else if (!h.body.grounded || h.flying) this.hud.toast('Plant your feet', 'Transform on the ground')
-      else if (this.run.ki < KI.superCost) this.hud.toast('Not enough ki', `Transforming takes ${KI.superCost} · hold C to power up`)
+      else if (this.run.ki < KI.superCost) this.hud.toast('Not enough ki', `Transforming takes ${KI.superCost} · hold Shift to power up`)
       else this.beginTransform()
     }
     if (this.transforming > 0) this.updateTransform(dt)
@@ -779,7 +779,7 @@ export class Game {
     const h = this.hero
     if (on === h.flying) return
     if (on && this.run.ki < 10) {
-      this.hud.toast('Not enough ki', 'Hold C to power up')
+      this.hud.toast('Not enough ki', 'Hold Shift to power up')
       return
     }
     h.flying = on
@@ -906,7 +906,7 @@ export class Game {
     if (!w) {
       if (!a.beam || !(b.grounded || h.flying) || this.transforming > 0) return
       if (this.run.ki < KI.waveCost) {
-        if (a.beamPressed) this.hud.toast('Not enough ki', `The beam takes ${KI.waveCost} · hold C to power up`)
+        if (a.beamPressed) this.hud.toast('Not enough ki', `The beam takes ${KI.waveCost} · hold Shift to power up`)
         return
       }
       const ball = buildKiBall()
