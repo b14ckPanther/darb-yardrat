@@ -132,7 +132,7 @@ export class Game {
   private wave: Wave | null = null
   private superMode = false
   private transforming = 0 // seconds left in the transformation
-  private stopTransformHum: (() => void) | null = null
+  private stopAura: ((fade?: number) => void) | null = null
   private hair!: THREE.Group
   private auraLight = new THREE.PointLight(COL.goldLight, 0, 7, 1.6)
   private auraGlow = glow(COL.gold, 3.4, 0)
@@ -795,7 +795,8 @@ export class Game {
   private beginTransform() {
     this.transforming = TRANSFORM_TIME
     this.hero.special = 'power'
-    this.stopTransformHum = sfx.waveCharge()
+    this.stopAura?.()
+    this.stopAura = sfx.ssjAura() // starts with the transformation and keeps going while transformed
   }
 
   private updateTransform(dt: number) {
@@ -826,8 +827,6 @@ export class Game {
     h.speedBoost = 1.3
     h.jumpBoost = 1.12
     this.run.ki -= KI.superCost * 0.4
-    this.stopTransformHum?.()
-    this.stopTransformHum = null
     sfx.waveImpact()
     sfx.charged()
     this.hair.visible = true
@@ -855,6 +854,8 @@ export class Game {
     h.jumpBoost = 1
     this.hair.visible = false
     h.setSuperForm(false)
+    this.stopAura?.(0.6)
+    this.stopAura = null
     this.particles.burst({ x: b.x, y: b.y + 1.6, count: 60, color: [COL.goldLight, COL.gold], speed: [1, 4], life: [0.4, 0.9], size: [0.06, 0.14] })
     sfx.wispPop()
   }

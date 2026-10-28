@@ -476,7 +476,7 @@ export class Hero {
       const hard = this.fallSpeed > 18
       this.events.land(b.x, b.y, hard)
       this.landTimer = hard ? 0.35 : 0.18
-      sfx.land()
+      sfx.land(hard)
     }
     if (b.grounded) this.fallSpeed = 0
     this.wasGrounded = b.grounded
