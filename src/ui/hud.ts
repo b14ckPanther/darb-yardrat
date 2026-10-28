@@ -49,7 +49,7 @@ export class Hud {
   }
 
   progress(p: number) {
-    this.q<HTMLElement>('.loading .bar i').style.width = `${Math.round(p * 100)}%`
+    this.q<HTMLElement>('.loading .bar i').style.transform = `scaleX(${p.toFixed(3)})`
   }
 
   title(onStart: () => void) {
@@ -85,7 +85,7 @@ export class Hud {
     ;[...hearts.children].forEach((h, i) => h.classList.toggle('empty', i >= s.hearts))
     const ki = this.q<HTMLElement>('.ki')
     ki.classList.toggle('full', s.ki >= KI.max)
-    ;(ki.firstElementChild as HTMLElement).style.width = `${(s.ki / KI.max) * 100}%`
+    ;(ki.firstElementChild as HTMLElement).style.transform = `scaleX(${(s.ki / KI.max).toFixed(3)})`
     this.q<HTMLElement>('.loot .coin').textContent = String(s.coins)
     this.q<HTMLElement>('.loot .gem').textContent = String(s.gems)
     this.q<HTMLElement>('.loot .secret').textContent = `${s.secrets}/${s.secretsTotal}`
