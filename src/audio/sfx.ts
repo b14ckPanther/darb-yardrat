@@ -59,7 +59,7 @@ const clips = new Map<string, AudioBuffer>()
 export async function loadClips(base: string) {
   const { ctx } = audio()
   await Promise.all(
-    ['kame-charge', 'kame-blast'].map(async (name) => {
+    ['kame-charge', 'kame-blast', 'instant-transmission'].map(async (name) => {
       const res = await fetch(`${base}audio/${name}.m4a`)
       if (res.ok) clips.set(name, await ctx.decodeAudioData(await res.arrayBuffer()))
     }),
@@ -140,10 +140,13 @@ export const sfx = {
   /** Instant Transmission: a rising shimmer while sensing, then the vanish and the arrival. */
   sense: () => [880, 1320, 1760].forEach((f, i) => tone({ type: 'sine', from: f, to: f * 1.02, dur: 0.5, vol: 0.06, delay: i * 0.06 })),
   vanish: () => {
+    // the recorded Instant Transmission sound; its hit lands on the vanish and its tail on the arrival
+    if (playClip('instant-transmission', 2.2)) return
     tone({ type: 'sine', from: 400, to: 3200, dur: 0.14, vol: 0.22 })
     noise(0.08, 0.12, 6000)
   },
   arrive: () => {
+    if (clips.has('instant-transmission')) return // the recording already covers it
     tone({ type: 'sine', from: 2600, to: 500, dur: 0.18, vol: 0.2 })
     tone({ type: 'triangle', from: 130, to: 70, dur: 0.25, vol: 0.3 })
   },
