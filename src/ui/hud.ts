@@ -71,6 +71,7 @@ export class Hud {
         <span><kbd>V</kbd>hold, release: kamehameha</span>
         <span><kbd>F</kbd>fly</span>
         <span><kbd>T</kbd>super saiyan</span>
+        <span><kbd>M</kbd>music on/off · <kbd>N</kbd>next track</span>
       </div>`
     this.el.appendChild(t)
     return () => {

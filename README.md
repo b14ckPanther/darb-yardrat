@@ -27,6 +27,10 @@ Slide down walls and jump off them. Press toward a ledge in the air to catch it,
 
 Flying drains ki (half as fast while transformed). Super Saiyan makes you faster, jump higher and fire gold ki, and it drains ki until you run out or press T again.
 
+## Music
+
+Put audio files in `src/assets/music/` and reload: they play shuffled, crossfading between tracks, and the music ducks under Instant Transmission, transforming and the kamehameha. **M** mutes, **N** skips. The folder is git-ignored, so the tracks stay on your machine.
+
 ## Run it
 
 ```bash
