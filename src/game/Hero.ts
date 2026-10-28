@@ -95,7 +95,7 @@ export class Hero {
 
   // ---------- The Super Saiyan body ----------
 
-  private superBody: THREE.SkinnedMesh | null = null
+  superBody: THREE.SkinnedMesh | null = null
   private avatarParts: Array<{ mesh: THREE.SkinnedMesh; kind: string; full: THREE.BufferAttribute | null; head: THREE.BufferAttribute | null }> = []
 
   /**
