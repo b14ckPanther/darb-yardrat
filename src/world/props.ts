@@ -48,14 +48,62 @@ export function buildCoins(level: Level) {
   return mesh
 }
 
-export function buildGem() {
+/**
+ * Dragon ball n (1–7 stars), taken from the dragonballs model and scaled to a 0.55 m ball, with a warm
+ * orange glow so it reads as treasure from across the level.
+ */
+export function buildDragonBall(model: THREE.Object3D, n: number) {
+  // three.js turns spaces in node names into underscores on load ("2 Ball" → "2_Ball")
+  const src = model.getObjectByName(n === 1 ? 'Ball' : `${n}_Ball`) ?? model.getObjectByName(`${n} Ball`)!
+  const ball = src.clone(true)
+  ball.position.set(0, 0, 0)
+  const inner = new THREE.Group()
+  inner.add(ball)
+  inner.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(inner)
+  const size = box.getSize(new THREE.Vector3())
+  const k = 0.55 / Math.max(size.x, size.y, size.z)
+  inner.scale.setScalar(k)
+  const c = box.getCenter(new THREE.Vector3())
+  inner.position.set(-c.x * k, -c.y * k, -c.z * k)
+  inner.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    m.castShadow = true
+    // The model ships with full-white emission, which blooms the ball into a white blob. Tone it down,
+    // and keep the shell glassy so the red stars floating inside show through it.
+    const mat = (m.material as THREE.MeshStandardMaterial).clone()
+    const isStar = /star/i.test(m.name + (m.parent?.name ?? ''))
+    mat.envMapIntensity = 1.6
+    if (isStar) {
+      // the stars sit flat at the centre, facing the camera; a red glow makes them read through the glass
+      mat.map = null
+      mat.emissiveMap = null
+      mat.color.set(0xd01808)
+      mat.emissive.set(0xff2a10)
+      mat.emissiveIntensity = 0.7
+      mat.transparent = false
+      mat.depthWrite = true
+      mat.side = THREE.DoubleSide
+      m.renderOrder = 1
+    } else {
+      mat.color.multiply(new THREE.Color(0xffb35a)) // a warmer, deeper orange
+      mat.emissiveIntensity = 0.12
+      mat.transparent = true
+      mat.opacity = 0.62
+      mat.depthWrite = false
+      mat.side = THREE.FrontSide
+      m.renderOrder = 2
+    }
+    m.material = mat
+  })
   const g = new THREE.Group()
-  const m = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.28, 0),
-    new THREE.MeshPhysicalMaterial({ color: COL.sprout, emissive: 0x2f8a3a, emissiveIntensity: 1.2, roughness: 0.1, metalness: 0, transmission: 0.2, thickness: 0.5 }),
-  )
-  m.scale.set(1, 1.4, 1)
-  g.add(m, glow(COL.sprout, 1.6, 0.5))
+  // a faint halo behind the ball, not over it, so the stars stay readable
+  const halo = glow(0xff9a30, 1.15, 0.22)
+  halo.position.z = -0.35
+  g.add(inner, halo)
+  const light = new THREE.PointLight(0xff9a30, 0.9, 2.5, 1.8)
+  g.add(light)
   return g
 }
 
