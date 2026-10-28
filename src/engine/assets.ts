@@ -14,6 +14,8 @@ export type Assets = {
   plants: GLTF
   mountains: GLTF
   dragonballs: GLTF
+  /** Super Saiyan hair, cut from billal5745's Goku sculpt (CC-BY-4.0) by tools/cut-hair.mjs. */
+  ssjHair: THREE.BufferGeometry
 }
 
 const base = import.meta.env.BASE_URL
@@ -42,6 +44,11 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
   })
   done.anims = 1
   report()
+  const hairBuf = await fetch(`${base}models/ssj-hair.bin`).then((r) => {
+    if (!r.ok) throw new Error(`hair: ${r.status}`)
+    return r.arrayBuffer()
+  })
+  const ssjHair = readHair(hairBuf)
 
   const [hero, trees, rocks, plants, mountains, dragonballs] = models
   // Fit the clips to Nour's own legs, measured from the model's rest pose.
@@ -50,5 +57,22 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
   const thigh = hero.scene.getObjectByName('ThighL')!
   const leg = thigh.getWorldPosition(new THREE.Vector3()).y
   const anims = buildLib(animBuf, hips.position.clone(), leg)
-  return { hero, anims, trees, rocks, plants, mountains, dragonballs }
+  return { hero, anims, trees, rocks, plants, mountains, dragonballs, ssjHair }
+}
+
+/** [u32 verts, u32 indices, f32 base width, pad] positions normals indices; centred on the crown, facing +z. */
+function readHair(buf: ArrayBuffer) {
+  const head = new Uint32Array(buf, 0, 4)
+  const verts = head[0]
+  const count = head[1]
+  const width = new Float32Array(buf, 8, 1)[0]
+  const pos = new Float32Array(buf, 16, verts * 3)
+  const nor = new Float32Array(buf, 16 + verts * 12, verts * 3)
+  const idx = new Uint32Array(buf, 16 + verts * 24, count)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+  g.setIndex(new THREE.BufferAttribute(idx, 1))
+  g.userData.baseWidth = width
+  return g
 }

@@ -94,6 +94,8 @@ export class Game {
   private lookAhead = 0
   /** Camera distance; a dev hook can bring it in for close-ups. */
   camDist = CAM_DIST
+  /** Dev: raises the camera's aim, for close-ups of the head. */
+  camLift = 0
   private shake = 0
   private hitstop = 0
   private slowmo = 1
@@ -127,7 +129,7 @@ export class Game {
   private superMode = false
   private transforming = 0 // seconds left in the transformation
   private stopTransformHum: (() => void) | null = null
-  private hair = buildSuperHair()
+  private hair!: THREE.Group
   private auraLight = new THREE.PointLight(COL.goldLight, 0, 7, 1.6)
   private auraGlow = glow(COL.gold, 3.4, 0)
   private sparks = new THREE.LineSegments(
@@ -247,6 +249,7 @@ export class Game {
     this.hero.place(this.checkpoint.x, this.checkpoint.y)
     this.hero.frozen = true
     this.scene.add(this.hero.root)
+    this.hair = buildSuperHair(this.assets.ssjHair)
     this.hero.attachToHead(this.hair)
     this.hair.visible = false
     this.sparks.frustumCulled = false
@@ -347,7 +350,7 @@ export class Game {
     this.lookAhead += (this.hero.facing * 2.6 * (this.camDist / CAM_DIST) - this.lookAhead) * Math.min(1, dt * 1.6)
     const L = this.level
     const tx = THREE.MathUtils.clamp(b.x + this.lookAhead, 9, L.w - 9)
-    const ty = THREE.MathUtils.clamp(b.y + 1.6 * (this.camDist / CAM_DIST) + (this.camDist < 6 ? 0.9 : 0), -L.h + 5.2, 1)
+    const ty = THREE.MathUtils.clamp(b.y + 1.6 * (this.camDist / CAM_DIST) + (this.camDist < 6 ? 0.9 : 0) + this.camLift, -L.h + 5.2, 1 + this.camLift)
     // Follow tightly when falling, so you always see where you'll land.
     const ky = b.vy < -8 ? 6 : 3.2
     this.camLook.x += (tx - this.camLook.x) * Math.min(1, dt * 4)
@@ -851,10 +854,10 @@ export class Game {
     const b = this.hero.body
     const on = this.superMode ? 1 : this.transforming > 0 ? 1 - this.transforming / TRANSFORM_TIME : 0
     const t = this.clock
-    this.auraLight.intensity += (on * (9 + Math.sin(t * 25) * 1.5) - this.auraLight.intensity) * Math.min(1, dt * 8)
-    this.auraLight.position.set(b.x, b.y + 1.1, 0.8)
-    this.auraGlow.position.set(b.x, b.y + 1, 0.05)
-    this.auraGlow.material.opacity += (on * (0.45 + Math.sin(t * 18) * 0.08) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
+    this.auraLight.intensity += (on * (5 + Math.sin(t * 25) * 1) - this.auraLight.intensity) * Math.min(1, dt * 8)
+    this.auraLight.position.set(b.x, b.y + 0.7, 0.9) // low, so it lights the body, not the hair
+    this.auraGlow.position.set(b.x, b.y + 0.85, -0.3)
+    this.auraGlow.material.opacity += (on * (0.28 + Math.sin(t * 18) * 0.06) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
     this.auraGlow.scale.set(2.6 + Math.sin(t * 9) * 0.15, 3.8 + Math.sin(t * 11) * 0.2, 1)
     if (on > 0.05) {
       const n = Math.round(1 + on * 4)
