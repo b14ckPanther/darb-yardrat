@@ -93,6 +93,65 @@ export const sfx = {
     tone({ type: 'sine', from: 2600, to: 500, dur: 0.18, vol: 0.2 })
     tone({ type: 'triangle', from: 130, to: 70, dur: 0.25, vol: 0.3 })
   },
+  /**
+   * The beam gathering: a growl that climbs in pitch and opens up, pulsing faster the longer it's held.
+   * Returns a function that stops it.
+   */
+  waveCharge: () => {
+    const { ctx, out } = audio()
+    const t = ctx.currentTime
+    const RISE = 2.2
+    const growl = ctx.createOscillator()
+    growl.type = 'sawtooth'
+    growl.frequency.setValueAtTime(65, t)
+    growl.frequency.exponentialRampToValueAtTime(240, t + RISE)
+    const sing = ctx.createOscillator()
+    sing.type = 'sine'
+    sing.frequency.setValueAtTime(220, t)
+    sing.frequency.exponentialRampToValueAtTime(1180, t + RISE)
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.Q.value = 7
+    filter.frequency.setValueAtTime(260, t)
+    filter.frequency.exponentialRampToValueAtTime(3400, t + RISE)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.exponentialRampToValueAtTime(0.3, t + 0.35)
+    // the pulse
+    const lfo = ctx.createOscillator()
+    lfo.frequency.setValueAtTime(5, t)
+    lfo.frequency.linearRampToValueAtTime(24, t + RISE)
+    const depth = ctx.createGain()
+    depth.gain.value = 0.12
+    lfo.connect(depth).connect(gain.gain)
+    growl.connect(filter)
+    sing.connect(filter)
+    filter.connect(gain).connect(out)
+    const nodes = [growl, sing, lfo]
+    nodes.forEach((n) => n.start(t))
+    return () => {
+      const n = ctx.currentTime
+      gain.gain.cancelScheduledValues(n)
+      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), n)
+      gain.gain.exponentialRampToValueAtTime(0.0001, n + 0.1)
+      nodes.forEach((o) => o.stop(n + 0.12))
+    }
+  },
+  /** The beam firing: a crack, a roaring rush and a deep body that rolls under it. */
+  waveFire: (power: number) => {
+    const dur = 1 + power * 0.9
+    noise(0.12, 0.5, 9000)
+    noise(dur, 0.45, 4200)
+    tone({ type: 'sawtooth', from: 260, to: 50, dur, vol: 0.28 })
+    tone({ type: 'sine', from: 70, to: 38, dur: dur + 0.4, vol: 0.5 })
+    tone({ type: 'square', from: 1400, to: 300, dur: 0.35, vol: 0.08 })
+  },
+  /** Where the beam lands. */
+  waveImpact: () => {
+    noise(0.9, 0.55, 2400)
+    tone({ type: 'sine', from: 90, to: 30, dur: 1.1, vol: 0.55 })
+    tone({ type: 'triangle', from: 300, to: 60, dur: 0.5, vol: 0.25 })
+  },
   seal: () => {
     const notes = [392, 494, 587, 784, 988, 1175, 1568]
     notes.forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.6, vol: 0.22, delay: i * 0.11 }))

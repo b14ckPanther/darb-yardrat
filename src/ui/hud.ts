@@ -68,6 +68,9 @@ export class Hud {
         <span><kbd>X</kbd>ki blast</span>
         <span><kbd>C</kbd>power up</span>
         <span><kbd>Q</kbd>instant transmission</span>
+        <span><kbd>V</kbd>hold, release: kamehameha</span>
+        <span><kbd>F</kbd>fly</span>
+        <span><kbd>T</kbd>super saiyan</span>
       </div>`
     this.el.appendChild(t)
     return () => {

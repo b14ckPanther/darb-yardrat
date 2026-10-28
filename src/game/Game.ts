@@ -24,6 +24,10 @@ import {
   buildThorns,
   buildWaterfall,
   buildWisp,
+  buildKiBall,
+  buildSuperHair,
+  buildWaveBeam,
+  glow,
 } from '../world/props'
 import { buildScenery } from '../world/scenery'
 import { buildTerrain } from '../world/terrain'
@@ -46,6 +50,24 @@ type Target = { pos: THREE.Vector3; stand: THREE.Vector3; kind: 'crystal' | 'lan
 type Blast = { obj: THREE.Group; x: number; y: number; dir: 1 | -1; big: boolean; age: number }
 type Wisp = { obj: THREE.Group; home: THREE.Vector3; x: number; y: number; phase: number; alive: boolean }
 type Lantern = { obj: THREE.Group; x: number; y: number; lit: boolean }
+type Wave = {
+  phase: 'charge' | 'fire'
+  t: number
+  power: number
+  ball: THREE.Group
+  light: THREE.PointLight
+  stopHum: (() => void) | null
+  beam: THREE.Group | null
+  dir: 1 | -1
+  y: number
+  len: number
+  maxLen: number
+  hitsWall: boolean
+  cracks: Array<[number, number]>
+  impacted: boolean
+}
+
+const TRANSFORM_TIME = 2.4
 
 const CAM_DIST = 16.5
 
@@ -70,6 +92,8 @@ export class Game {
   private camPos = new THREE.Vector3()
   private camLook = new THREE.Vector3()
   private lookAhead = 0
+  /** Camera distance; a dev hook can bring it in for close-ups. */
+  camDist = CAM_DIST
   private shake = 0
   private hitstop = 0
   private slowmo = 1
@@ -97,6 +121,20 @@ export class Game {
 
   // Instant Transmission
   private sensing = false
+
+  // The beam, Super Saiyan, flight
+  private wave: Wave | null = null
+  private superMode = false
+  private transforming = 0 // seconds left in the transformation
+  private stopTransformHum: (() => void) | null = null
+  private hair = buildSuperHair()
+  private auraLight = new THREE.PointLight(COL.goldLight, 0, 7, 1.6)
+  private auraGlow = glow(COL.gold, 3.4, 0)
+  private sparks = new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(2 * 3 * 2 * 6), 3)),
+    new THREE.LineBasicMaterial({ color: new THREE.Color(1.6, 2.6, 3.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  )
+  private sparkTimer = 0
   private targets: Target[] = []
   private selected = -1
 
@@ -208,6 +246,11 @@ export class Game {
     this.hero.place(this.checkpoint.x, this.checkpoint.y)
     this.hero.frozen = true
     this.scene.add(this.hero.root)
+    this.hero.attachToHead(this.hair)
+    this.hair.visible = false
+    this.sparks.frustumCulled = false
+    this.sparks.visible = false
+    this.scene.add(this.auraLight, this.auraGlow, this.sparks)
 
     this.camPos.set(this.hero.body.x + 3, this.hero.body.y + 2.2, CAM_DIST)
     this.camLook.set(this.hero.body.x + 3, this.hero.body.y + 1.2, 0)
@@ -245,13 +288,20 @@ export class Game {
     const a = this.input.read()
     this.clock += realDt
     this.hitstop -= realDt
-    const target = this.sensing ? 0.12 : 1
+    // Slow motion: sensing ki, transforming, gathering the beam, and the first instant of it firing.
+    const w = this.wave
+    const target = this.sensing ? 0.12 : this.transforming > 0 ? 0.25 : w?.phase === 'charge' ? 0.35 : w && w.t < 0.4 ? 0.3 : 1
     this.slowmo += (target - this.slowmo) * Math.min(1, realDt * 12)
     const dt = this.hitstop > 0 ? 0 : realDt * this.slowmo
+    // Nour himself moves at full speed through his own slow-motion moments.
+    const heroDt = this.hitstop > 0 ? 0 : w || this.transforming > 0 ? realDt : dt
 
-    if (this.started && !this.busy && !this.finished) this.updateTransmission(a)
+    const free = this.started && !this.busy && !this.finished
+    if (free && !this.wave && this.transforming <= 0) this.updateTransmission(a)
+    if (free && !this.sensing) this.updatePowers(a, realDt)
+    this.updateAura(realDt)
     if (this.started) {
-      this.hero.update(dt, this.busy ? NO_INPUT : a, this.clock)
+      this.hero.update(heroDt, this.busy ? NO_INPUT : a, this.clock)
       if (!this.busy) {
         this.updatePickups()
         this.updateLanterns()
@@ -270,7 +320,8 @@ export class Game {
 
     this.fade += (this.fadeTarget - this.fade) * Math.min(1, realDt * 8)
     const g = this.renderer.grade.uniforms
-    g.focus.value += ((this.sensing ? 1 : 0) - g.focus.value) * Math.min(1, realDt * 10)
+    const focus = this.sensing ? 1 : this.wave?.phase === 'charge' ? 0.35 * this.wave.power : this.transforming > 0 ? 0.3 : 0
+    g.focus.value += (focus - g.focus.value) * Math.min(1, realDt * 10)
     g.flash.value = Math.max(0, g.flash.value - realDt * 2.5) - this.fade
     this.renderer.render(this.clock)
 
@@ -292,15 +343,15 @@ export class Game {
 
   private updateCamera(dt: number) {
     const b = this.hero.body
-    this.lookAhead += (this.hero.facing * 2.6 - this.lookAhead) * Math.min(1, dt * 1.6)
+    this.lookAhead += (this.hero.facing * 2.6 * (this.camDist / CAM_DIST) - this.lookAhead) * Math.min(1, dt * 1.6)
     const L = this.level
     const tx = THREE.MathUtils.clamp(b.x + this.lookAhead, 9, L.w - 9)
-    const ty = THREE.MathUtils.clamp(b.y + 1.6, -L.h + 5.2, 1)
+    const ty = THREE.MathUtils.clamp(b.y + 1.6 * (this.camDist / CAM_DIST) + (this.camDist < 6 ? 0.9 : 0), -L.h + 5.2, 1)
     // Follow tightly when falling, so you always see where you'll land.
     const ky = b.vy < -8 ? 6 : 3.2
     this.camLook.x += (tx - this.camLook.x) * Math.min(1, dt * 4)
     this.camLook.y += (ty - this.camLook.y) * Math.min(1, dt * ky)
-    this.camPos.set(this.camLook.x, this.camLook.y + 1.1, CAM_DIST)
+    this.camPos.set(this.camLook.x, this.camLook.y + 1.1 * (this.camDist / CAM_DIST), this.camDist)
     this.shake = Math.max(0, this.shake - dt * 1.6)
     const s = this.shake * this.shake
     this.camera.position.set(this.camPos.x + (Math.random() - 0.5) * s, this.camPos.y + (Math.random() - 0.5) * s, this.camPos.z)
@@ -377,7 +428,7 @@ export class Game {
   // ---------- Combat ----------
 
   private fire(x: number, y: number, dir: 1 | -1, big: boolean) {
-    const obj = buildBlast(big)
+    const obj = buildBlast(big, this.superMode)
     obj.position.set(x, y, 0.2)
     this.scene.add(obj)
     this.blasts.push({ obj, x, y, dir, big, age: 0 })
@@ -591,7 +642,7 @@ export class Game {
       close = Math.max(close, 1 - Math.hypot(dx, dy) / 9)
     }
     this.scouter = Math.max(0, close)
-    const resting = 1200 + this.run.coins * 10 + this.run.gems * 150 + this.run.secretsFound.length * 500
+    const resting = (1200 + this.run.coins * 10 + this.run.gems * 150 + this.run.secretsFound.length * 500) * (this.superMode ? 50 : 1)
     if (!this.hero.charging) this.run.power += (resting - this.run.power) * Math.min(1, dt * 1.5)
     if (this.scouter > 0) {
       this.pingTimer -= dt
@@ -676,6 +727,313 @@ export class Game {
       grow()
       this.busy = false
     }, 140)
+  }
+
+  // ---------- Powers: flight, Super Saiyan, the beam ----------
+
+  private updatePowers(a: Actions, dt: number) {
+    const h = this.hero
+    // Flight
+    if (a.flyPressed && !this.wave && this.transforming <= 0) this.setFlying(!h.flying)
+    if (h.flying) {
+      this.run.ki -= KI.flyDrain * (this.superMode ? 0.5 : 1) * dt
+      if (this.run.ki <= 0) {
+        this.run.ki = 0
+        this.setFlying(false)
+      }
+      const b = h.body
+      if (Math.random() < dt * 45)
+        this.particles.burst({ x: b.x - b.vx * 0.03, y: b.y + 0.1, z: 0.1, box: [0.3, 0.2, 0.3], count: 1, color: this.superMode ? [COL.goldLight, COL.gold] : [COL.ki, 0xffffff], speed: [0.5, 2], dir: [-Math.sign(b.vx || 1), -1, 0], spread: 0.5, life: [0.3, 0.6], size: [0.06, 0.14] })
+    }
+    // Super Saiyan
+    if (a.superPressed && !this.wave && this.transforming <= 0) {
+      if (this.superMode) this.revert()
+      else if (!h.body.grounded || h.flying) this.hud.toast('Plant your feet', 'Transform on the ground')
+      else if (this.run.ki < KI.superCost) this.hud.toast('Not enough ki', `Transforming takes ${KI.superCost} · hold C to power up`)
+      else this.beginTransform()
+    }
+    if (this.transforming > 0) this.updateTransform(dt)
+    if (this.superMode) {
+      this.run.ki -= KI.superDrain * dt
+      if (this.run.ki <= 0) {
+        this.run.ki = 0
+        this.revert()
+      }
+    }
+    this.updateWave(a, dt)
+  }
+
+  private setFlying(on: boolean) {
+    const h = this.hero
+    if (on === h.flying) return
+    if (on && this.run.ki < 10) {
+      this.hud.toast('Not enough ki', 'Hold C to power up')
+      return
+    }
+    h.flying = on
+    const b = h.body
+    if (on) {
+      b.vy = Math.max(b.vy, 5)
+      sfx.wallJump()
+      this.dust(b.x, b.y, 18)
+      this.ring(b.x, b.y + 0.1, this.superMode ? COL.goldLight : COL.ki, 3)
+    }
+  }
+
+  private beginTransform() {
+    this.transforming = TRANSFORM_TIME
+    this.hero.special = 'power'
+    this.stopTransformHum = sfx.waveCharge()
+  }
+
+  private updateTransform(dt: number) {
+    const h = this.hero
+    const b = h.body
+    this.transforming -= dt
+    const k = 1 - Math.max(0, this.transforming) / TRANSFORM_TIME
+    this.shake = Math.max(this.shake, 0.12 + k * 0.4)
+    // ki rushing in, stones and dust lifting off the ground around him
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2
+      const r = 2.5 + Math.random() * 1.5
+      this.particles.burst({ x: b.x + Math.cos(a) * r, y: b.y + 1 + Math.sin(a) * r * 0.7, z: 0.2, count: 1, color: [COL.goldLight, 0xffffff], speed: [r * 2.2, r * 2.6], dir: [-Math.cos(a), -Math.sin(a) * 0.7, 0], spread: 0.05, drag: 0, life: [0.4, 0.45], size: [0.06, 0.12] })
+    }
+    if (Math.random() < dt * 30 * k)
+      this.particles.burst({ x: b.x + (Math.random() - 0.5) * 6, y: b.y + 0.05, z: (Math.random() - 0.5) * 3, count: 1, color: [0x8a8e82, 0x6a5a48, 0xb8a888], speed: [1, 3.5], dir: [0, 1, 0], spread: 0.15, gravity: -0.5, drag: 0.4, life: [1, 1.8], size: [0.12, 0.26] })
+    // the hair flickers gold as it starts to take
+    this.hair.visible = k > 0.55 && Math.random() < (k - 0.5) * 2
+    if (this.transforming <= 0) this.completeTransform()
+  }
+
+  private completeTransform() {
+    const h = this.hero
+    const b = h.body
+    this.transforming = 0
+    this.superMode = true
+    h.special = 'none'
+    h.speedBoost = 1.3
+    h.jumpBoost = 1.12
+    this.run.ki -= KI.superCost * 0.4
+    this.stopTransformHum?.()
+    this.stopTransformHum = null
+    sfx.waveImpact()
+    sfx.charged()
+    this.hair.visible = true
+    this.hair.scale.setScalar(0.2)
+    const pop = () => {
+      this.hair.scale.multiplyScalar(1.25)
+      if (this.hair.scale.x < 1) requestAnimationFrame(pop)
+      else this.hair.scale.setScalar(1)
+    }
+    pop()
+    this.renderer.grade.uniforms.flash.value = 1.1
+    this.shake = 0.9
+    this.hitstop = 0.12
+    for (let i = 0; i < 3; i++) setTimeout(() => this.ring(b.x, b.y + 1, i === 1 ? COL.ivory : COL.goldLight, 10 + i * 6), i * 140)
+    this.particles.burst({ x: b.x, y: b.y + 1, count: 220, color: [COL.goldLight, COL.gold, 0xffffff], speed: [3, 14], life: [0.5, 1.2], size: [0.08, 0.22], drag: 1.2 })
+    this.hud.toast('Super Saiyan', 'Faster · higher · gold ki · power ×50')
+  }
+
+  private revert() {
+    const h = this.hero
+    const b = h.body
+    this.superMode = false
+    h.speedBoost = 1
+    h.jumpBoost = 1
+    this.hair.visible = false
+    this.particles.burst({ x: b.x, y: b.y + 1.6, count: 60, color: [COL.goldLight, COL.gold], speed: [1, 4], life: [0.4, 0.9], size: [0.06, 0.14] })
+    sfx.wispPop()
+  }
+
+  /** The gold aura while transformed (and building during the transformation), with crackling sparks. */
+  private updateAura(dt: number) {
+    const b = this.hero.body
+    const on = this.superMode ? 1 : this.transforming > 0 ? 1 - this.transforming / TRANSFORM_TIME : 0
+    const t = this.clock
+    this.auraLight.intensity += (on * (9 + Math.sin(t * 25) * 1.5) - this.auraLight.intensity) * Math.min(1, dt * 8)
+    this.auraLight.position.set(b.x, b.y + 1.1, 0.8)
+    this.auraGlow.position.set(b.x, b.y + 1, 0.05)
+    this.auraGlow.material.opacity += (on * (0.45 + Math.sin(t * 18) * 0.08) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
+    this.auraGlow.scale.set(2.6 + Math.sin(t * 9) * 0.15, 3.8 + Math.sin(t * 11) * 0.2, 1)
+    if (on > 0.05) {
+      const n = Math.round(1 + on * 4)
+      this.particles.burst({ x: b.x, y: b.y + 0.8, z: 0.1, box: [0.9, 1.9, 0.6], count: n, color: [COL.goldLight, COL.gold, 0xffffff], speed: [2, 5], dir: [0, 1, 0], spread: 0.2, life: [0.25, 0.55], size: [0.1, 0.24], drag: 2 })
+    }
+    // Sparks: two jagged bolts around the body, redrawn every few frames, on and off.
+    this.sparkTimer -= dt
+    if (this.sparkTimer <= 0) {
+      this.sparkTimer = 0.05 + Math.random() * 0.05
+      this.sparks.visible = on > 0.6 && Math.random() < 0.5
+      if (this.sparks.visible) {
+        const p = this.sparks.geometry.attributes.position as THREE.BufferAttribute
+        let i = 0
+        for (let bolt = 0; bolt < 2; bolt++) {
+          let x = b.x + (Math.random() - 0.5) * 0.9
+          let y = b.y + 0.3 + Math.random() * 0.5
+          for (let s = 0; s < 6; s++) {
+            const nx = x + (Math.random() - 0.5) * 0.45
+            const ny = y + 0.18 + Math.random() * 0.22
+            p.setXYZ(i++, x, y, 0.6)
+            p.setXYZ(i++, nx, ny, 0.6)
+            x = nx
+            y = ny
+          }
+        }
+        p.needsUpdate = true
+      }
+    }
+  }
+
+  // The beam: hold to gather ki between the palms in slow motion, release to fire.
+  private updateWave(a: Actions, dt: number) {
+    const h = this.hero
+    const b = h.body
+    let w = this.wave
+    if (!w) {
+      if (!a.beam || !(b.grounded || h.flying) || this.transforming > 0) return
+      if (this.run.ki < KI.waveCost) {
+        if (a.beamPressed) this.hud.toast('Not enough ki', `The beam takes ${KI.waveCost} · hold C to power up`)
+        return
+      }
+      const ball = buildKiBall()
+      const light = new THREE.PointLight(COL.ki, 0, 10, 1.5)
+      this.scene.add(ball, light)
+      h.special = 'cup'
+      w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.waveCharge(), beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
+    }
+    w.t += dt
+    const t = this.clock
+
+    if (w.phase === 'charge') {
+      w.power = Math.min(1, w.t / 1.8)
+      w.ball.position.copy(h.hands)
+      w.ball.scale.setScalar((0.35 + w.power * 1.25) * (1 + Math.sin(t * 40) * 0.06))
+      w.light.position.copy(h.hands)
+      w.light.intensity = 6 + w.power * 30
+      this.shake = Math.max(this.shake, w.power * 0.12)
+      // ki streaming into the palms from all around
+      for (let i = 0; i < 2 + Math.round(w.power * 3); i++) {
+        const ang = Math.random() * Math.PI * 2
+        const r = 1.2 + Math.random() * 1.6
+        const dx = Math.cos(ang)
+        const dy = Math.sin(ang)
+        this.particles.burst({ x: h.hands.x + dx * r, y: h.hands.y + dy * r, z: h.hands.z, count: 1, color: [COL.ki, 0xffffff, 0xbff6ff], speed: [r * 2.4, r * 2.6], dir: [-dx, -dy, 0], spread: 0.03, drag: 0, life: [0.36, 0.4], size: [0.05, 0.11] })
+      }
+      if (!a.beam) {
+        if (w.power < 0.2) this.endWave()
+        else this.fireWave(w)
+      }
+      return
+    }
+
+    // ---- firing ----
+    const GROW = 0.22
+    const HOLD = 0.6 + w.power * 1
+    const FADE = 0.35
+    const grow = Math.min(1, w.t / GROW)
+    const fade = w.t > GROW + HOLD ? Math.max(0, 1 - (w.t - GROW - HOLD) / FADE) : 1
+    w.len = w.maxLen * (1 - Math.pow(1 - grow, 3))
+    const x0 = h.hands.x + w.dir * 0.25
+    const s = (0.5 + w.power * 0.55) * fade * (1 + Math.sin(t * 45) * 0.07)
+    const beam = w.beam!
+    const u = beam.userData as { core: THREE.Mesh; shell: THREE.Mesh; haze: THREE.Mesh; tip: THREE.Group }
+    beam.position.set(x0, w.y, 0.3)
+    for (const m of [u.core, u.shell, u.haze]) m.scale.set(Math.max(0.01, w.len) * w.dir, s, s)
+    u.haze.scale.y = u.haze.scale.z = s * (1 + Math.sin(t * 23) * 0.12)
+    u.tip.position.set(w.len * w.dir, 0, 0)
+    u.tip.scale.setScalar(s * (1 + Math.sin(t * 30) * 0.15))
+    w.ball.position.copy(h.hands)
+    w.ball.scale.setScalar(s * 1.4)
+    w.light.position.set(x0 + w.dir * w.len * 0.5, w.y, 1)
+    w.light.intensity = 26 * fade
+    // Keep the bloom tight while the beam burns, so its shape stays readable.
+    this.renderer.bloom.radius = 0.55 - 0.35 * fade
+    this.renderer.bloom.threshold = 0.85 + 0.35 * fade
+    w.light.distance = 10 + w.len
+    this.shake = Math.max(this.shake, 0.35 * fade)
+    const tipX = x0 + w.dir * w.len
+
+    // The beam breaks cracked stone as it reaches it, and erases wisps in its path.
+    for (const [c, r] of w.cracks) if (this.tiles.cell(c, r) === 'C' && (c + 0.5 - x0) * w.dir <= w.len) this.breakCracked(c, r)
+    for (const wisp of this.wisps)
+      if (wisp.alive && Math.abs(wisp.y - w.y) < s * 0.9 + 0.4 && (wisp.x - x0) * w.dir > -0.5 && (wisp.x - x0) * w.dir < w.len) this.popWisp(wisp)
+
+    // energy streaming along it
+    for (let i = 0; i < 6; i++) {
+      const d = Math.random() * w.len
+      this.particles.burst({ x: x0 + w.dir * d, y: w.y + (Math.random() - 0.5) * s, z: 0.3 + (Math.random() - 0.5) * s, count: 1, color: [COL.ki, 0xffffff], speed: [2, 6], dir: [w.dir, (Math.random() - 0.5) * 0.6, 0], spread: 0.3, life: [0.15, 0.35], size: [0.06, 0.16] })
+    }
+
+    // Impact: the moment the beam reaches its target.
+    if (grow >= 1 && !w.impacted) {
+      w.impacted = true
+      sfx.waveImpact()
+      this.renderer.grade.uniforms.flash.value = 0.18
+      this.shake = 1
+      this.hitstop = 0.06
+      for (let i = 0; i < 3; i++) setTimeout(() => this.ring(tipX, w.y, i === 1 ? COL.ivory : COL.ki, 6 + i * 5), i * 110)
+      this.particles.burst({ x: tipX, y: w.y, z: 0.3, count: 160, color: [COL.ki, 0xffffff, 0xbff6ff], speed: [3, 15], life: [0.3, 0.9], size: [0.08, 0.22], drag: 1.5 })
+      if (w.hitsWall)
+        this.particles.burst({ x: tipX, y: w.y, z: 0, box: [0.4, 1.5, 3], count: 70, color: [0x8a8e82, 0x5a5e55, 0x6a5a48], speed: [3, 10], dir: [-w.dir, 0.4, 0], spread: 0.8, gravity: 20, drag: 0.5, life: [0.6, 1.3], size: [0.12, 0.28] })
+    }
+    // while it holds, the target keeps erupting
+    if (w.impacted && fade > 0.2) {
+      this.particles.burst({ x: tipX, y: w.y, z: 0.3, count: 6, color: [COL.ki, 0xffffff], speed: [2, 9], life: [0.2, 0.5], size: [0.08, 0.2] })
+      if (w.hitsWall && Math.random() < dt * 30)
+        this.particles.burst({ x: tipX, y: w.y, z: 0, box: [0.3, 1.2, 2], count: 3, color: [0x8a8e82, 0x5a5e55], speed: [2, 7], dir: [-w.dir, 0.5, 0], spread: 0.6, gravity: 20, drag: 0.5, life: [0.5, 1], size: [0.1, 0.22] })
+    }
+    if (fade <= 0) this.endWave()
+  }
+
+  private fireWave(w: Wave) {
+    const h = this.hero
+    const b = h.body
+    w.phase = 'fire'
+    w.t = 0
+    w.stopHum?.()
+    w.stopHum = null
+    h.special = 'thrust'
+    this.run.ki -= KI.waveCost
+    sfx.waveFire(w.power)
+    w.dir = h.facing
+    w.y = b.y + 1.32
+    // Trace the path: through cracked stone (it breaks as the beam reaches it), to the first solid wall.
+    const x0 = b.x + w.dir * 1.2
+    const maxLen = 12 + w.power * 20
+    w.maxLen = maxLen
+    for (let d = 0; d < maxLen; d += 0.2) {
+      const x = x0 + w.dir * d
+      const cell = this.tiles.at(x, w.y)
+      for (const dy of [-0.45, 0, 0.45]) {
+        if (this.tiles.at(x, w.y + dy) === 'C') {
+          const key: [number, number] = [Math.floor(x), Math.floor(-(w.y + dy))]
+          if (!w.cracks.some(([c, r]) => c === key[0] && r === key[1])) w.cracks.push(key)
+        }
+      }
+      if (cell !== 'C' && this.tiles.solid(cell)) {
+        w.maxLen = d
+        w.hitsWall = true
+        break
+      }
+    }
+    w.beam = buildWaveBeam()
+    this.scene.add(w.beam)
+    this.renderer.grade.uniforms.flash.value = 0.12
+    this.shake = 0.7
+    b.vx = -w.dir * 3.5 // the recoil
+    this.particles.burst({ x: x0, y: w.y, count: 80, color: [COL.ki, 0xffffff], speed: [3, 10], dir: [w.dir, 0, 0], spread: 0.7, life: [0.2, 0.5], size: [0.08, 0.2] })
+  }
+
+  private endWave() {
+    const w = this.wave
+    if (!w) return
+    w.stopHum?.()
+    this.scene.remove(w.ball, w.light)
+    if (w.beam) this.scene.remove(w.beam)
+    this.hero.special = 'none'
+    this.wave = null
+    this.renderer.bloom.radius = 0.55
+    this.applyLight()
   }
 
   private ring(x: number, y: number, color: number, size: number) {
@@ -785,5 +1143,5 @@ export class Game {
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
-const NO_INPUT: Actions = { left: false, right: false, jumpHeld: false, jumpPressed: false, firePressed: false, charge: false, transmit: false, leftPressed: false, rightPressed: false, anyPressed: false }
+const NO_INPUT: Actions = { left: false, right: false, jumpHeld: false, jumpPressed: false, firePressed: false, charge: false, transmit: false, beam: false, beamPressed: false, up: false, down: false, flyPressed: false, superPressed: false, leftPressed: false, rightPressed: false, anyPressed: false }
 
