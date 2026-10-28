@@ -51,7 +51,61 @@ function noise(dur: number, vol = 0.4, cutoff = 1800, delay = 0) {
   src.start(t)
 }
 
+// ---- Recorded clips ----
+
+const clips = new Map<string, AudioBuffer>()
+
+/** Fetches and decodes the recorded clips once; synthesised sounds stand in until they arrive. */
+export async function loadClips(base: string) {
+  const { ctx } = audio()
+  await Promise.all(
+    ['kame-charge', 'kame-blast'].map(async (name) => {
+      const res = await fetch(`${base}audio/${name}.m4a`)
+      if (res.ok) clips.set(name, await ctx.decodeAudioData(await res.arrayBuffer()))
+    }),
+  )
+}
+
+/** Plays a clip, optionally looping a section of it once it gets there. Returns a fade-out-and-stop. */
+function playClip(name: string, vol: number, loop?: [number, number]) {
+  const buf = clips.get(name)
+  if (!buf) return null
+  const { ctx, out } = audio()
+  const src = ctx.createBufferSource()
+  src.buffer = buf
+  if (loop) {
+    src.loop = true
+    src.loopStart = loop[0]
+    src.loopEnd = loop[1]
+  }
+  const g = ctx.createGain()
+  g.gain.value = vol
+  src.connect(g).connect(out)
+  src.start()
+  return (fade = 0.08) => {
+    const t = ctx.currentTime
+    g.gain.cancelScheduledValues(t)
+    g.gain.setValueAtTime(g.gain.value, t)
+    g.gain.linearRampToValueAtTime(0, t + fade)
+    src.stop(t + fade + 0.02)
+  }
+}
+
+/** The recorded charge runs this long before it would end; past it, its peak loops (seconds). */
+export const KAME_CHARGE_TIME = 6.28
+/** The recorded blast's length (seconds). */
+export const KAME_BLAST_TIME = 4.76
+
 export const sfx = {
+  /** The kamehameha chant, from the first syllable; held past its end, its last stretch loops. */
+  kameCharge: (): ((fade?: number) => void) => playClip('kame-charge', 2.4, [3.4, 6.0]) ?? sfx.waveCharge(),
+  /** The kamehameha blast, from the moment it fires. Returns a fade-out for a beam cut short. */
+  kameBlast: (power: number): ((fade?: number) => void) => {
+    const stop = playClip('kame-blast', 2.4)
+    if (stop) return stop
+    sfx.waveFire(power)
+    return () => {}
+  },
   jump: () => tone({ from: 220, to: 520, dur: 0.12, vol: 0.18 }),
   wallJump: () => tone({ from: 300, to: 700, dur: 0.1, vol: 0.18 }),
   land: () => noise(0.06, 0.12, 900),

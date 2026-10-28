@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { sfx } from '../audio/sfx'
+import { KAME_BLAST_TIME, KAME_CHARGE_TIME, sfx } from '../audio/sfx'
 import { COL, KI } from '../config'
 import type { Assets } from '../engine/assets'
 import { Renderer } from '../engine/renderer'
@@ -56,7 +56,9 @@ type Wave = {
   power: number
   ball: THREE.Group
   light: THREE.PointLight
-  stopHum: (() => void) | null
+  stopHum: ((fade?: number) => void) | null
+  stopBlast: ((fade?: number) => void) | null
+  hold: number // how long the beam burns, matched to the blast sound
   beam: THREE.Group | null
   dir: 1 | -1
   y: number
@@ -905,13 +907,14 @@ export class Game {
       const light = new THREE.PointLight(COL.ki, 0, 10, 1.5)
       this.scene.add(ball, light)
       h.special = 'cup'
-      w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.waveCharge(), beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
+      w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.kameCharge(), stopBlast: null, hold: 0, beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
     }
     w.t += dt
     const t = this.clock
 
     if (w.phase === 'charge') {
-      w.power = Math.min(1, w.t / 1.8)
+      // Charge builds with the chant: a full charge takes the whole recording.
+      w.power = Math.min(1, w.t / KAME_CHARGE_TIME)
       w.ball.position.copy(h.hands)
       w.ball.scale.setScalar((0.35 + w.power * 1.25) * (1 + Math.sin(t * 40) * 0.06))
       w.light.position.copy(h.hands)
@@ -925,17 +928,15 @@ export class Game {
         const dy = Math.sin(ang)
         this.particles.burst({ x: h.hands.x + dx * r, y: h.hands.y + dy * r, z: h.hands.z, count: 1, color: [COL.ki, 0xffffff, 0xbff6ff], speed: [r * 2.4, r * 2.6], dir: [-dx, -dy, 0], spread: 0.03, drag: 0, life: [0.36, 0.4], size: [0.05, 0.11] })
       }
-      if (!a.beam) {
-        if (w.power < 0.2) this.endWave()
-        else this.fireWave(w)
-      }
+      // Released at any moment, it fires: the chant cuts off and the blast takes over.
+      if (!a.beam) this.fireWave(w)
       return
     }
 
     // ---- firing ----
     const GROW = 0.22
-    const HOLD = 0.6 + w.power * 1
     const FADE = 0.35
+    const HOLD = w.hold - GROW - FADE
     const grow = Math.min(1, w.t / GROW)
     const fade = w.t > GROW + HOLD ? Math.max(0, 1 - (w.t - GROW - HOLD) / FADE) : 1
     w.len = w.maxLen * (1 - Math.pow(1 - grow, 3))
@@ -996,11 +997,15 @@ export class Game {
     const b = h.body
     w.phase = 'fire'
     w.t = 0
-    w.stopHum?.()
+    w.stopHum?.(0.05)
     w.stopHum = null
     h.special = 'thrust'
     this.run.ki -= KI.waveCost
-    sfx.waveFire(w.power)
+    // A released-early beam still blasts, just thinner and shorter; a full charge burns for the whole
+    // recorded blast. Even a tap gets a proper beam.
+    w.power = Math.max(0.25, w.power)
+    w.hold = KAME_BLAST_TIME * (0.45 + 0.55 * w.power)
+    w.stopBlast = sfx.kameBlast(w.power)
     w.dir = h.facing
     w.y = b.y + 1.12 // chest height in the crouch
     // Trace the path: through cracked stone (it breaks as the beam reaches it), to the first solid wall.
@@ -1034,6 +1039,8 @@ export class Game {
     const w = this.wave
     if (!w) return
     w.stopHum?.()
+    // a beam cut shorter than the recording fades its sound out with it
+    if (w.stopBlast && w.hold < KAME_BLAST_TIME - 0.1) w.stopBlast(0.3)
     this.scene.remove(w.ball, w.light)
     if (w.beam) this.scene.remove(w.beam)
     this.hero.special = 'none'
