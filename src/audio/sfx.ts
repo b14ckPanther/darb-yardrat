@@ -117,9 +117,9 @@ export const sfx = {
     if (!lastJump) tone({ from: 220, to: 520, dur: 0.12, vol: 0.18 })
   },
   wallJump: () => sfx.jump(),
-  /** Every landing thuds; a hard one (a long fall) gets the full impact. */
+  /** Normal landings get a soft footstep; only a long fall gets the recorded impact. */
   land: (hard = false) => {
-    if (!playClip('land', hard ? 2 : 0.7)) noise(0.06, 0.12, 900)
+    if (!hard || !playClip('land', 2)) noise(0.06, 0.12, 900)
   },
   coin: () => {
     tone({ from: 988, dur: 0.06, vol: 0.16 })
