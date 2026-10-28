@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clipMeta, type AnimLib } from '../character/anims'
+import type { SuperBodyData } from '../engine/assets'
 import { HERO, KI, MOVE } from '../config'
 import { sfx } from '../audio/sfx'
 import type { Actions } from '../input'
@@ -65,6 +66,7 @@ export class Hero {
     private tiles: Tiles,
     private run: { ki: number; power: number },
     private events: HeroEvents,
+    superBody?: SuperBodyData,
   ) {
     this.figure = cloneSkinned(gltf.scene)
     this.figure.traverse((o) => {
@@ -88,6 +90,131 @@ export class Hero {
       }
     }
     this.play('idle', 0)
+    if (superBody) this.buildSuperBody(superBody)
+  }
+
+  // ---------- The Super Saiyan body ----------
+
+  private superBody: THREE.SkinnedMesh | null = null
+  private avatarParts: Array<{ mesh: THREE.SkinnedMesh; kind: string; full: THREE.BufferAttribute | null; head: THREE.BufferAttribute | null }> = []
+
+  /**
+   * Fits the sculpted body onto Nour's own skeleton: posed in the idle clip's first frame (arms down,
+   * like the sculpt), scaled so the sculpt's neck meets his neck and its feet his feet, then skinned
+   * vertex by vertex to the nearest bones of the limb it belongs to. It plays every clip and pose.
+   */
+  private buildSuperBody(d: SuperBodyData) {
+    const fig = this.figure
+    this.mixer.update(0)
+    fig.updateMatrixWorld(true)
+    let avatar: THREE.SkinnedMesh | null = null
+    fig.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (!m.isSkinnedMesh) return
+      avatar ??= m
+      const kind = (m.material as THREE.Material).name.replace('avaturn_', '').replace(/_\d*_?material$/, '').replace('_material', '')
+      this.avatarParts.push({ mesh: m, kind, full: m.geometry.index, head: null })
+    })
+    if (!avatar) return
+    const skel = (avatar as THREE.SkinnedMesh).skeleton
+    const bones = skel.bones
+    const bi = (n: string) => bones.findIndex((b) => b.name === n)
+    const at = (n: string) => bones[bi(n)].getWorldPosition(new THREE.Vector3())
+
+    // Keep only the head of the skin mesh (the face), for while the sculpted body is showing.
+    const keepBones = [bi('Head'), bi('Neck')] // the face and his own neck, which joins it to the sculpted shoulders
+    for (const p of this.avatarParts) {
+      if (p.kind !== 'body' || !p.full) continue
+      const si = p.mesh.geometry.attributes.skinIndex
+      const sw = p.mesh.geometry.attributes.skinWeight
+      const dominant = (v: number) => {
+        let best = 0
+        for (let k = 1; k < 4; k++) if (sw.getComponent(v, k) > sw.getComponent(v, best)) best = k
+        return si.getComponent(v, best)
+      }
+      const kept: number[] = []
+      const full = p.full.array
+      for (let t = 0; t < full.length; t += 3) if ([0, 1, 2].every((k) => keepBones.includes(dominant(full[t + k])))) kept.push(full[t], full[t + 1], full[t + 2])
+      p.head = new THREE.BufferAttribute(new Uint32Array(kept), 1)
+    }
+
+    // Fit: the sculpt faces +x with its left at -z; Nour faces +z with his left at +x.
+    const neck = at('Neck')
+    const hips = at('Hips')
+    const k = neck.y / d.neckBase
+    const n = d.pos.length / 3
+    const pos = new Float32Array(n * 3)
+    const nor = new Float32Array(n * 3)
+    const col = new Float32Array(n * 3)
+    const c = new THREE.Color()
+    for (let i = 0; i < n; i++) {
+      const gx = d.pos[i * 3] - d.xc
+      const gy = d.pos[i * 3 + 1]
+      const gz = d.pos[i * 3 + 2] - d.zc
+      pos[i * 3] = hips.x - gz * k
+      pos[i * 3 + 1] = gy * k
+      pos[i * 3 + 2] = hips.z + gx * k
+      nor[i * 3] = -d.nor[i * 3 + 2]
+      nor[i * 3 + 1] = d.nor[i * 3 + 1]
+      nor[i * 3 + 2] = d.nor[i * 3]
+      c.setRGB(d.col[i * 4] / 255, d.col[i * 4 + 1] / 255, d.col[i * 4 + 2] / 255, THREE.SRGBColorSpace)
+      col.set([c.r, c.g, c.b], i * 3)
+    }
+
+    // Skinning: each part may only follow its own chain of bones, blended by distance to each bone.
+    type Seg = [number, THREE.Vector3, THREE.Vector3]
+    const seg = (from: string, to: string | THREE.Vector3): Seg => [bi(from), at(from), typeof to === 'string' ? at(to) : to]
+    const tip = (from: string, parent: string, len: number) => at(from).add(at(from).sub(at(parent)).normalize().multiplyScalar(len))
+    const torso: Seg[] = [seg('Hips', 'Spine'), seg('Spine', 'Spine1'), seg('Spine1', 'Chest'), seg('Chest', 'Neck'), seg('Neck', 'Head')]
+    const arm = (s: 'L' | 'R'): Seg[] => [seg('Chest', 'Neck'), seg(`Arm${s}`, `ForeArm${s}`), seg(`ForeArm${s}`, `Hand${s}`), seg(`Hand${s}`, tip(`Hand${s}`, `ForeArm${s}`, 0.18))]
+    const leg = (s: 'L' | 'R', toe: string): Seg[] => [seg('Hips', 'Spine'), seg(`Thigh${s}`, `Shin${s}`), seg(`Shin${s}`, `Foot${s}`), seg(`Foot${s}`, toe)]
+    const chains = [torso, arm('L'), arm('R'), leg('L', 'LeftToeBase'), leg('R', 'RightToeBase')]
+    const skinIndex = new Uint16Array(n * 4)
+    const skinWeight = new Float32Array(n * 4)
+    const p = new THREE.Vector3()
+    const line = new THREE.Line3()
+    const closest = new THREE.Vector3()
+    for (let i = 0; i < n; i++) {
+      p.fromArray(pos, i * 3)
+      const ranked = chains[d.col[i * 4 + 3]]
+        .map(([b, a, e]) => {
+          line.set(a, e)
+          line.closestPointToPoint(p, true, closest)
+          return [b, 1 / (Math.pow(closest.distanceTo(p), 4) + 1e-7)] as const
+        })
+        .sort((x, y) => y[1] - x[1])
+      const [b0, w0] = ranked[0]
+      const [b1, w1] = ranked[1] ?? ranked[0]
+      skinIndex.set([b0, b1, 0, 0], i * 4)
+      skinWeight.set([w0 / (w0 + w1), w1 / (w0 + w1), 0, 0], i * 4)
+    }
+
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
+    geo.setIndex(new THREE.BufferAttribute(d.idx, 1))
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0 }))
+    mesh.castShadow = mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    fig.add(mesh)
+    fig.updateMatrixWorld(true)
+    const inverses = bones.map((b) => b.matrixWorld.clone().invert())
+    mesh.bind(new THREE.Skeleton(bones, inverses), mesh.matrixWorld.clone())
+    mesh.visible = false
+    this.superBody = mesh
+  }
+
+  /** Shows the sculpted Super Saiyan body under Nour's own face, or puts his own body back. */
+  setSuperForm(on: boolean) {
+    if (!this.superBody) return
+    this.superBody.visible = on
+    for (const p of this.avatarParts) {
+      if (p.kind === 'body') p.mesh.geometry.setIndex(on ? p.head : p.full)
+      else p.mesh.visible = !on // the cap, the clothes and the shoes
+    }
   }
 
   private play(name: string, fade = 0.15, timeScale = 1, from = 0) {
@@ -121,8 +248,9 @@ export class Hero {
   attachToHead(obj: THREE.Object3D) {
     const head = this.bones.Head
     this.figure.updateWorldMatrix(true, true)
-    // The head bone sits at the base of the skull; seated 5 cm above it, the hair covers the cap.
-    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.05, 0))
+    // The head bone sits at the base of the skull; the hairline is about 11 cm above it, 3 cm back.
+    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.11, 0))
+      .add(new THREE.Vector3(0, 0, -0.03).applyQuaternion(this.figure.getWorldQuaternion(new THREE.Quaternion())))
     obj.position.copy(crown)
     obj.quaternion.copy(this.figure.getWorldQuaternion(new THREE.Quaternion()))
     obj.updateMatrixWorld(true)

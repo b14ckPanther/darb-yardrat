@@ -4,6 +4,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 const [src, out, cutArg] = process.argv.slice(2)
 const CUT = Number(cutArg ?? 0.1175)
+const LOW = 0.1105 // the nape
+const BACK = -0.6875 // just behind the ears (the face is toward +x)
 const b = readFileSync(src)
 const jl = b.readUInt32LE(12)
 const j = JSON.parse(b.subarray(20, 20 + jl).toString())
@@ -35,19 +37,22 @@ for (const mesh of j.meshes)
     }
     for (let t = 0; t < idx.length; t += 3) {
       const [a, c, d] = [idx[t], idx[t + 1], idx[t + 2]]
-      if (wy(a) > CUT && wy(c) > CUT && wy(d) > CUT) I.push(add(a), add(c), add(d))
+      // Above the hairline everywhere; behind the face (x < BACK) the hair runs further down, over the
+      // back and sides of the head, so it wraps the skull instead of sitting on it like a hat.
+      const inHair = (i) => wy(i) > CUT || (wy(i) > LOW && pos[i * 3] < BACK)
+      if (inHair(a) && inHair(c) && inHair(d)) I.push(add(a), add(c), add(d))
     }
   }
 // centre on the base ring, bottom at y = 0, then turn so the face direction (+x) becomes +z
 let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
 for (let i = 0; i < P.length; i += 3)
-  if (P[i + 1] < CUT + 0.004) {
+  if (P[i + 1] > CUT && P[i + 1] < CUT + 0.004) {
     minX = Math.min(minX, P[i]); maxX = Math.max(maxX, P[i]); minZ = Math.min(minZ, P[i + 2]); maxZ = Math.max(maxZ, P[i + 2])
   }
 const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2
 const width = Math.max(maxX - minX, maxZ - minZ)
 for (let i = 0; i < P.length; i += 3) {
-  const x = P[i] - cx, y = P[i + 1] - CUT, z = P[i + 2] - cz
+  const x = P[i] - cx, y = P[i + 1] - CUT, z = P[i + 2] - cz // y = 0 stays at the hairline
   P[i] = -z; P[i + 1] = y; P[i + 2] = x
   const nx = N[i], nz = N[i + 2]
   N[i] = -nz; N[i + 2] = nx

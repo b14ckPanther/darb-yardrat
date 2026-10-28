@@ -45,6 +45,6 @@ pnpm build      # typecheck and production build into dist/
 
 ## Credits
 
-- **Super Saiyan hair:** cut from [Super saiyan goku](https://sketchfab.com/3d-models/super-saiyan-goku-66dcc9d608ac4ea3a06452429890181b) by [billal5745](https://sketchfab.com/billal5745), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Only the hair is used, recoloured gold and refitted to my head by `tools/cut-hair.mjs`.
+- **Super Saiyan body and hair:** cut from [Super saiyan goku](https://sketchfab.com/3d-models/super-saiyan-goku-66dcc9d608ac4ea3a06452429890181b) by [billal5745](https://sketchfab.com/billal5745), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). The body below the neck and the hair are cut out, simplified, painted and skinned to my own skeleton (`tools/cut-body.mjs`, `tools/cut-hair.mjs`); my own face stays.
 - **Kamehameha pose:** modelled after [Kamehahame Pose](https://sketchfab.com/3d-models/kamehahame-pose-e783973e085143fa8857f814e467a9e4) by [TheCopyArtist](https://sketchfab.com/TheCopyArtist), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Used as a reference only; the model isn't included.
 - **Dragon balls:** `public/models/dragonballs.glb`, a Sketchfab model; its author and license still need to be added here.

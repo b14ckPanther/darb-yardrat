@@ -434,7 +434,6 @@ export function buildSuperHair(geo: THREE.BufferGeometry, headWidth = 0.4) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xf0b820, emissive: 0xff9a00, emissiveIntensity: 0.1, roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide })
   const m = new THREE.Mesh(geo, mat)
   m.scale.setScalar(k)
-  m.position.z = -0.03 // sits a touch back, so the fringe frames the face instead of covering it
   m.castShadow = true
   const g = new THREE.Group()
   g.add(m)

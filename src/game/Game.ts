@@ -243,7 +243,7 @@ export class Game {
         if (hard) this.shake = Math.max(this.shake, 0.25)
       },
       jump: (x, y) => this.dust(x, y, 8),
-    })
+    }, this.assets.ssjBody)
     const p = L.player
     this.checkpoint.set(p.x + 0.5, -p.y - 1, 0)
     this.hero.place(this.checkpoint.x, this.checkpoint.y)
@@ -823,6 +823,7 @@ export class Game {
     sfx.waveImpact()
     sfx.charged()
     this.hair.visible = true
+    h.setSuperForm(true)
     this.hair.scale.setScalar(0.2)
     const pop = () => {
       this.hair.scale.multiplyScalar(1.25)
@@ -845,6 +846,7 @@ export class Game {
     h.speedBoost = 1
     h.jumpBoost = 1
     this.hair.visible = false
+    h.setSuperForm(false)
     this.particles.burst({ x: b.x, y: b.y + 1.6, count: 60, color: [COL.goldLight, COL.gold], speed: [1, 4], life: [0.4, 0.9], size: [0.06, 0.14] })
     sfx.wispPop()
   }
@@ -854,7 +856,7 @@ export class Game {
     const b = this.hero.body
     const on = this.superMode ? 1 : this.transforming > 0 ? 1 - this.transforming / TRANSFORM_TIME : 0
     const t = this.clock
-    this.auraLight.intensity += (on * (5 + Math.sin(t * 25) * 1) - this.auraLight.intensity) * Math.min(1, dt * 8)
+    this.auraLight.intensity += (on * (2.5 + Math.sin(t * 25) * 0.6) - this.auraLight.intensity) * Math.min(1, dt * 8)
     this.auraLight.position.set(b.x, b.y + 0.7, 0.9) // low, so it lights the body, not the hair
     this.auraGlow.position.set(b.x, b.y + 0.85, -0.3)
     this.auraGlow.material.opacity += (on * (0.28 + Math.sin(t * 18) * 0.06) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
