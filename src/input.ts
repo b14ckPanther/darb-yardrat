@@ -1,70 +1,76 @@
-import Phaser from 'phaser'
-
-// One place that turns keyboard and gamepad into actions, so the player code never asks about keys.
-// Keyboard: ← → or A D to run, SPACE / ↑ / W to jump, X or J to fire, C or K to power up.
-// Gamepad: stick or d-pad, A to jump, X to fire, right trigger or B to power up.
+// Turns keyboard and gamepad into actions, so the game never asks about keys.
+// Keyboard: ← → or A D run · SPACE / ↑ / W jump · X or J ki blast · hold C or K power up
+//           · hold Q or E Instant Transmission (← → choose a target, release to teleport)
+// Gamepad:  stick or d-pad · A jump · X blast · B or right trigger power up · Y or left trigger transmission
 
 export type Actions = {
   left: boolean
   right: boolean
   jumpHeld: boolean
   jumpPressed: boolean
-  fireHeld: boolean
   firePressed: boolean
   charge: boolean
-  any: boolean
+  transmit: boolean
+  leftPressed: boolean
+  rightPressed: boolean
+  anyPressed: boolean
+}
+
+const KEYS = {
+  left: ['ArrowLeft', 'KeyA'],
+  right: ['ArrowRight', 'KeyD'],
+  jump: ['Space', 'ArrowUp', 'KeyW'],
+  fire: ['KeyX', 'KeyJ'],
+  charge: ['KeyC', 'KeyK'],
+  transmit: ['KeyQ', 'KeyE'],
 }
 
 export class Input {
-  private k: Record<string, Phaser.Input.Keyboard.Key>
-  private prevPad = { jump: false, fire: false }
-  // Presses are latched from raw keydown events and consumed once, so no tap is ever lost, however short.
-  private latched = { jump: false, fire: false, any: false }
+  private down = new Set<string>()
+  // Presses are latched from keydown events and consumed once per frame, so no tap is ever lost.
+  private latched = new Set<string>()
+  private prevPad: Record<string, boolean> = {}
 
-  constructor(private scene: Phaser.Scene) {
-    const kb = scene.input.keyboard!
-    const K = Phaser.Input.Keyboard.KeyCodes
-    this.k = kb.addKeys({
-      left: K.LEFT, right: K.RIGHT, a: K.A, d: K.D,
-      up: K.UP, w: K.W, space: K.SPACE,
-      x: K.X, j: K.J, c: K.C, kk: K.K, enter: K.ENTER,
-    }) as Record<string, Phaser.Input.Keyboard.Key>
-    kb.addCapture([K.SPACE, K.UP, K.DOWN, K.LEFT, K.RIGHT])
-    const jumpCodes: number[] = [K.SPACE, K.UP, K.W]
-    const fireCodes: number[] = [K.X, K.J]
-    kb.on('keydown', (e: KeyboardEvent) => {
+  constructor() {
+    window.addEventListener('keydown', (e) => {
+      if (Object.values(KEYS).flat().includes(e.code)) e.preventDefault()
       if (e.repeat) return
-      const code = e.keyCode
-      if (jumpCodes.includes(code)) this.latched.jump = true
-      if (fireCodes.includes(code)) this.latched.fire = true
-      this.latched.any = true
+      this.down.add(e.code)
+      this.latched.add(e.code)
     })
+    window.addEventListener('keyup', (e) => this.down.delete(e.code))
+    window.addEventListener('blur', () => this.down.clear())
   }
 
   read(): Actions {
-    const k = this.k
-    const pad = this.scene.input.gamepad?.getPad(0)
-    const axis = pad ? pad.leftStick.x : 0
-    const left = k.left.isDown || k.a.isDown || axis < -0.35 || !!pad?.left
-    const right = k.right.isDown || k.d.isDown || axis > 0.35 || !!pad?.right
-    const jump = k.space.isDown || k.up.isDown || k.w.isDown || !!pad?.A
-    const fire = k.x.isDown || k.j.isDown || !!pad?.X
-    const jumpTap = this.latched.jump || (!!pad?.A && !this.prevPad.jump)
-    const fireTap = this.latched.fire || (!!pad?.X && !this.prevPad.fire)
-    const anyTap = this.latched.any
-    this.latched = { jump: false, fire: false, any: false }
-    const charge = k.c.isDown || k.kk.isDown || !!pad?.B || (pad?.R2 ?? 0) > 0.4
-    const out: Actions = {
-      left,
-      right,
-      jumpHeld: jump,
-      jumpPressed: jumpTap,
-      fireHeld: fire,
-      firePressed: fireTap,
-      charge,
-      any: left || right || jump || fire || charge || anyTap || jumpTap || fireTap,
+    const held = (k: keyof typeof KEYS) => KEYS[k].some((c) => this.down.has(c))
+    const tapped = (k: keyof typeof KEYS) => KEYS[k].some((c) => this.latched.has(c))
+    const pad = navigator.getGamepads?.().find((p) => p) ?? null
+    const btn = (i: number) => !!pad?.buttons[i]?.pressed
+    const ax = pad ? pad.axes[0] : 0
+    const p = {
+      left: ax < -0.35 || btn(14),
+      right: ax > 0.35 || btn(15),
+      jump: btn(0),
+      fire: btn(2),
+      charge: btn(1) || (pad?.buttons[7]?.value ?? 0) > 0.4,
+      transmit: btn(3) || (pad?.buttons[6]?.value ?? 0) > 0.4,
     }
-    this.prevPad = { jump: !!pad?.A, fire: !!pad?.X }
+    const edge = (k: keyof typeof p) => p[k] && !this.prevPad[k]
+    const out: Actions = {
+      left: held('left') || p.left,
+      right: held('right') || p.right,
+      jumpHeld: held('jump') || p.jump,
+      jumpPressed: tapped('jump') || edge('jump'),
+      firePressed: tapped('fire') || edge('fire'),
+      charge: held('charge') || p.charge,
+      transmit: held('transmit') || p.transmit,
+      leftPressed: tapped('left') || edge('left'),
+      rightPressed: tapped('right') || edge('right'),
+      anyPressed: this.latched.size > 0 || Object.keys(p).some((k) => edge(k as keyof typeof p)),
+    }
+    this.latched.clear()
+    this.prevPad = { ...p }
     return out
   }
 }

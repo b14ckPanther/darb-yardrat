@@ -83,6 +83,16 @@ export const sfx = {
   secret: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.22, vol: 0.22, delay: i * 0.08 })),
   /** The scouter's proximity beep; higher and brighter the closer you are to a hidden place. */
   scouterPing: (closeness: number) => tone({ from: 1400 + closeness * 900, dur: 0.05, vol: 0.06 + closeness * 0.06 }),
+  /** Instant Transmission: a rising shimmer while sensing, then the vanish and the arrival. */
+  sense: () => [880, 1320, 1760].forEach((f, i) => tone({ type: 'sine', from: f, to: f * 1.02, dur: 0.5, vol: 0.06, delay: i * 0.06 })),
+  vanish: () => {
+    tone({ type: 'sine', from: 400, to: 3200, dur: 0.14, vol: 0.22 })
+    noise(0.08, 0.12, 6000)
+  },
+  arrive: () => {
+    tone({ type: 'sine', from: 2600, to: 500, dur: 0.18, vol: 0.2 })
+    tone({ type: 'triangle', from: 130, to: 70, dur: 0.25, vol: 0.3 })
+  },
   seal: () => {
     const notes = [392, 494, 587, 784, 988, 1175, 1568]
     notes.forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.6, vol: 0.22, delay: i * 0.11 }))
