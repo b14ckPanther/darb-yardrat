@@ -446,6 +446,40 @@ export class Hero {
     bone.quaternion.copy(parentWorld.invert().multiply(world))
   }
 
+  /**
+   * Places a two-bone limb (thigh-shin-foot, arm-forearm-hand) so its end reaches `target`, keeping the
+   * bone lengths, with the middle joint bending toward `bend`. Blended by weight.
+   */
+  private twoBone(upper: THREE.Object3D, mid: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3, bend: THREE.Vector3, w: number) {
+    if (w < 0.001) return
+    upper.updateWorldMatrix(true, true)
+    const a = upper.getWorldPosition(new THREE.Vector3())
+    const l1 = mid.getWorldPosition(new THREE.Vector3()).distanceTo(a)
+    const l2 = end.getWorldPosition(new THREE.Vector3()).distanceTo(mid.getWorldPosition(new THREE.Vector3()))
+    const to = target.clone().sub(a)
+    const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3)
+    const dir = to.normalize()
+    const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+    const h = Math.sqrt(Math.max(0, l1 * l1 - x * x))
+    const pole = bend.clone().addScaledVector(dir, -bend.dot(dir))
+    if (pole.lengthSq() < 1e-6) pole.set(0, 0, 1)
+    pole.normalize()
+    const joint = a.clone().addScaledVector(dir, x).addScaledVector(pole, h)
+    const reach = a.clone().addScaledVector(dir, d)
+    this.aim(upper, mid, joint, w)
+    this.aim(mid, end, reach, w)
+  }
+
+  /** Turns a bone about a world-space axis, keeping its parent where it is. */
+  private rotateWorld(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
+    if (Math.abs(angle) < 1e-4) return
+    bone.updateWorldMatrix(true, false)
+    const world = bone.getWorldQuaternion(new THREE.Quaternion())
+    world.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle))
+    const parent = bone.parent!.getWorldQuaternion(new THREE.Quaternion())
+    bone.quaternion.copy(parent.invert().multiply(world))
+  }
+
   private applyPoses(time: number) {
     const B = this.bones
     const f = this.facing
@@ -465,24 +499,39 @@ export class Hero {
     const q = new THREE.Quaternion()
     const bf = new THREE.Vector3()
     const br = new THREE.Vector3()
+    // The kamehameha (gathering and firing) takes a wide lunge instead of the crouch, after the
+    // reference sculpt: front knee bent over the front foot, back leg stretched long behind.
+    const wl = Math.max(wcup, wth)
     if (wcr > 0.001) {
       const shake = Math.sin(time * 60) * 0.006 * Math.max(wc, wcup)
       const feet = { R: B.FootR.getWorldPosition(new THREE.Vector3()), L: B.FootL.getWorldPosition(new THREE.Vector3()) }
-      fig.position.set(shake, -0.22 * wcr, 0)
+      fig.position.set(shake, -0.22 * wc - 0.3 * wl, 0)
       fig.updateWorldMatrix(true, true)
       fig.getWorldQuaternion(q)
       bf.set(0, 0, 1).applyQuaternion(q) // the body's forward
       br.set(-1, 0, 0).applyQuaternion(q) // the body's right
+      const ground = this.body.y + 0.09
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [thigh, shin, foot] = s > 0 ? [B.ThighR, B.ShinR, B.FootR] : [B.ThighL, B.ShinL, B.FootL]
-        const hip = thigh.getWorldPosition(new THREE.Vector3())
-        const ankle = s > 0 ? feet.R : feet.L
-        const knee = hip.clone().lerp(ankle, 0.5).addScaledVector(bf, 0.26).addScaledVector(side, 0.06)
-        this.aim(thigh, shin, knee, wcr)
-        this.aim(shin, foot, ankle, wcr)
+        // the leg nearer the camera steps back, so the long back leg reads in profile
+        const nearCam = side.z > 0
+        const lunge = new THREE.Vector3(this.body.x, ground, 0)
+          .addScaledVector(bf, nearCam ? -0.62 : 0.5)
+          .addScaledVector(side, 0.14)
+        const planted = s > 0 ? feet.R : feet.L
+        const ankle = planted.clone().lerp(lunge, wl / Math.max(wcr, 1e-3))
+        this.twoBone(thigh, shin, foot, ankle, bf, wcr)
       }
     } else fig.position.set(0, 0, 0)
+
+    // Torso for the kamehameha: leaning into the lunge, twisted back toward the gathered hands.
+    if (wl > 0.001) {
+      const up = new THREE.Vector3(0, 1, 0)
+      this.rotateWorld(B.Spine1, up.clone().cross(bf).normalize(), 0.32 * wl - 0.12 * wth)
+      this.rotateWorld(B.Chest, up, -0.5 * this.facing * wcup)
+      this.rotateWorld(B.Head, up, 0.45 * this.facing * wcup) // eyes stay on the target
+    }
     const c = B.Chest.getWorldPosition(new THREE.Vector3())
 
     // Powering up: elbows drawn back and fists clenched low at the hips, the arms making an L.
@@ -515,29 +564,32 @@ export class Hero {
       B.Head.rotateX(0.12 * wt)
     }
 
-    // The kamehameha, gathering: from the crouch, both hands drawn back to the rear hip, wrists
-    // together, palms cupped around the ki. The cup sits on the camera's side of the body so it shows.
+    // The kamehameha, gathering: both hands at the rear hip, one above the other, palms facing, holding
+    // the ki between them; elbows bent back and out. On the camera's side of the body so it shows.
     if (wcup > 0.001) {
-      const cup = c.clone().addScaledVector(bf, -0.32).add(new THREE.Vector3(0, -0.42, 0.22))
+      fig.updateWorldMatrix(true, true)
+      const ch = B.Chest.getWorldPosition(new THREE.Vector3())
+      const centre = ch.clone().addScaledVector(bf, -0.36).add(new THREE.Vector3(0, -0.32, 0.2))
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = c.clone().addScaledVector(bf, -0.46).addScaledVector(side, 0.18).add(new THREE.Vector3(0, -0.2, 0))
-        this.aim(arm, fore, elbow, wcup)
-        this.aim(fore, hand, cup.clone().add(new THREE.Vector3(0, s * 0.04, 0)), wcup)
+        const near = side.z > 0
+        // the far hand cups from above, the near hand from below
+        const palm = centre.clone().add(new THREE.Vector3(0, near ? -0.13 : 0.13, 0))
+        const pole = ch.clone().addScaledVector(bf, -0.8).addScaledVector(side, 0.4).add(new THREE.Vector3(0, near ? -0.2 : 0.3, 0))
+        this.twoBone(arm, fore, hand, palm, pole.sub(arm.getWorldPosition(new THREE.Vector3())).normalize(), wcup)
       }
-      B.Spine1.rotateX(0.12 * wcup) // lean into it
     }
 
-    // The kamehameha, firing: still crouched, both arms thrust straight out, palms together.
+    // The kamehameha, firing: from the lunge, both arms thrust straight out, palms together.
     if (wth > 0.001) {
+      fig.updateWorldMatrix(true, true)
+      const ch = B.Chest.getWorldPosition(new THREE.Vector3())
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = c.clone().addScaledVector(bf, 0.55).addScaledVector(side, 0.1).add(new THREE.Vector3(0, -0.05, 0))
-        const palm = c.clone().addScaledVector(bf, 1.4).addScaledVector(side, 0.04).add(new THREE.Vector3(0, -0.05, 0))
-        this.aim(arm, fore, elbow, wth)
-        this.aim(fore, hand, palm, wth)
+        const palm = ch.clone().addScaledVector(bf, 1.5).addScaledVector(side, 0.05).add(new THREE.Vector3(0, -0.08, 0))
+        this.twoBone(arm, fore, hand, palm, new THREE.Vector3(0, -1, 0).addScaledVector(side, 0.5).normalize(), wth)
       }
     }
 
