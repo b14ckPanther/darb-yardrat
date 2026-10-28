@@ -65,7 +65,7 @@ export class Hud {
       <div class="keys">
         <span><kbd>←</kbd><kbd>→</kbd>run</span>
         <span><kbd>Space</kbd>jump</span>
-        <span><kbd>X</kbd>ki blast</span>
+        <span><kbd>R</kbd>ki blast</span>
         <span><kbd>Shift</kbd>power up</span>
         <span><kbd>Q</kbd>instant transmission</span>
         <span><kbd>E</kbd>hold, release: kamehameha</span>
