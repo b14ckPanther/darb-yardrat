@@ -426,39 +426,18 @@ export function buildBanner() {
 }
 
 /**
- * Golden, spiked hair: built in the head's own frame (facing +z, up +y, centred on the crown).
- * The longest spikes sweep up and back; a few short ones frame the face.
+ * Super Saiyan hair: the hair cut from the Goku sculpt, scaled so its base wraps the head (and the cap),
+ * in glowing gold. Built in the head's frame: facing +z, up +y, its base on the crown.
  */
-export function buildSuperHair() {
+export function buildSuperHair(geo: THREE.BufferGeometry, headWidth = 0.4) {
+  const k = headWidth / (geo.userData.baseWidth as number)
+  const mat = new THREE.MeshStandardMaterial({ color: 0xf0b820, emissive: 0xff9a00, emissiveIntensity: 0.1, roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide })
+  const m = new THREE.Mesh(geo, mat)
+  m.scale.setScalar(k)
+  m.position.z = -0.03 // sits a touch back, so the fringe frames the face instead of covering it
+  m.castShadow = true
   const g = new THREE.Group()
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffd45e, emissive: 0xffa816, emissiveIntensity: 0.55, roughness: 0.45, metalness: 0.1 })
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), mat)
-  cap.scale.set(1.02, 0.85, 1.12)
-  cap.position.set(0, -0.02, -0.01)
-  g.add(cap)
-  // [azimuth (0 = forward, 180 = back), elevation, length], degrees and metres
-  const spikes: Array<[number, number, number]> = [
-    [0, 72, 0.3], [35, 58, 0.27], [-35, 58, 0.27], [80, 45, 0.26], [-80, 45, 0.26],
-    [180, 50, 0.38], [145, 42, 0.35], [-145, 42, 0.35], [115, 32, 0.3], [-115, 32, 0.3],
-    [180, 18, 0.32], [160, 8, 0.27], [-160, 8, 0.27],
-    [15, 18, 0.17], [-15, 18, 0.17], [45, 12, 0.14], [-45, 12, 0.14],
-  ]
-  const up = new THREE.Vector3(0, 1, 0)
-  for (const [az, el, len] of spikes) {
-    const a = THREE.MathUtils.degToRad(az)
-    const e = THREE.MathUtils.degToRad(el)
-    const out = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e))
-    // sweep: everything bends up, and the back half bends further back
-    const d = out.clone().addScaledVector(up, 0.55).add(new THREE.Vector3(0, 0, az > 90 || az < -90 ? -0.35 : -0.1)).normalize()
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.048, len, 6), mat)
-    cone.geometry.translate(0, len / 2, 0)
-    cone.quaternion.setFromUnitVectors(up, d)
-    cone.position.copy(out).multiplyScalar(0.085)
-    g.add(cone)
-  }
-  g.traverse((m) => {
-    if ((m as THREE.Mesh).isMesh) m.castShadow = true
-  })
+  g.add(m)
   return g
 }
 

@@ -42,3 +42,9 @@ pnpm build      # typecheck and production build into dist/
 - The hero is my Avaturn avatar (`public/models/owner.glb`) playing the Mixamo clips baked for Nour's World (`visitor-anims.bin`), fitted to my leg length. Poses the clips don't have (powering up, the palm thrust, two fingers to the forehead) are aimed bone by bone on top.
 - Trees, rocks, bushes and the mountain ring are the island's own models. Dusk fog hides the mountains until the region is relit.
 - Sounds are synthesised with the Web Audio API; there are no audio files.
+
+## Credits
+
+- **Super Saiyan hair:** cut from [Super saiyan goku](https://sketchfab.com/3d-models/super-saiyan-goku-66dcc9d608ac4ea3a06452429890181b) by [billal5745](https://sketchfab.com/billal5745), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Only the hair is used, recoloured gold and refitted to my head by `tools/cut-hair.mjs`.
+- **Kamehameha pose:** modelled after [Kamehahame Pose](https://sketchfab.com/3d-models/kamehahame-pose-e783973e085143fa8857f814e467a9e4) by [TheCopyArtist](https://sketchfab.com/TheCopyArtist), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Used as a reference only; the model isn't included.
+- **Dragon balls:** `public/models/dragonballs.glb`, a Sketchfab model; its author and license still need to be added here.

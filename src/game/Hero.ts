@@ -121,8 +121,8 @@ export class Hero {
   attachToHead(obj: THREE.Object3D) {
     const head = this.bones.Head
     this.figure.updateWorldMatrix(true, true)
-    // The head bone sits at the base of the skull; the crown is about 16 cm above it on this avatar.
-    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.16, 0))
+    // The head bone sits at the base of the skull; seated 5 cm above it, the hair covers the cap.
+    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.05, 0))
     obj.position.copy(crown)
     obj.quaternion.copy(this.figure.getWorldQuaternion(new THREE.Quaternion()))
     obj.updateMatrixWorld(true)
