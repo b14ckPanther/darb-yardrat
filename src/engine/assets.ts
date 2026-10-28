@@ -16,6 +16,18 @@ export type Assets = {
   dragonballs: GLTF
   /** Super Saiyan hair, cut from billal5745's Goku sculpt (CC-BY-4.0) by tools/cut-hair.mjs. */
   ssjHair: THREE.BufferGeometry
+  /** Super Saiyan body, cut from the same sculpt by tools/cut-body.mjs, in the sculpt's own coordinates. */
+  ssjBody: SuperBodyData
+}
+
+export type SuperBodyData = {
+  pos: Float32Array
+  nor: Float32Array
+  col: Uint8Array // rgb + body part (0 torso, 1/2 left/right arm, 3/4 left/right leg)
+  idx: Uint32Array
+  xc: number
+  zc: number
+  neckBase: number
 }
 
 const base = import.meta.env.BASE_URL
@@ -49,6 +61,21 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
     return r.arrayBuffer()
   })
   const ssjHair = readHair(hairBuf)
+  const bodyBuf = await fetch(`${base}models/ssj-body.bin`).then((r) => {
+    if (!r.ok) throw new Error(`body: ${r.status}`)
+    return r.arrayBuffer()
+  })
+  const [verts, count] = new Uint32Array(bodyBuf, 0, 2)
+  const [xc, zc, neckBase] = new Float32Array(bodyBuf, 8, 3)
+  const ssjBody: SuperBodyData = {
+    pos: new Float32Array(bodyBuf, 32, verts * 3),
+    nor: new Float32Array(bodyBuf, 32 + verts * 12, verts * 3),
+    col: new Uint8Array(bodyBuf, 32 + verts * 24, verts * 4),
+    idx: new Uint32Array(bodyBuf, 32 + verts * 28, count),
+    xc,
+    zc,
+    neckBase,
+  }
 
   const [hero, trees, rocks, plants, mountains, dragonballs] = models
   // Fit the clips to Nour's own legs, measured from the model's rest pose.
@@ -57,7 +84,7 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
   const thigh = hero.scene.getObjectByName('ThighL')!
   const leg = thigh.getWorldPosition(new THREE.Vector3()).y
   const anims = buildLib(animBuf, hips.position.clone(), leg)
-  return { hero, anims, trees, rocks, plants, mountains, dragonballs, ssjHair }
+  return { hero, anims, trees, rocks, plants, mountains, dragonballs, ssjHair, ssjBody }
 }
 
 /** [u32 verts, u32 indices, f32 base width, pad] positions normals indices; centred on the crown, facing +z. */
