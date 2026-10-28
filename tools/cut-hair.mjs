@@ -6,6 +6,7 @@ const [src, out, cutArg] = process.argv.slice(2)
 const CUT = Number(cutArg ?? 0.1175)
 const LOW = 0.1105 // the nape
 const BACK = -0.6875 // just behind the ears (the face is toward +x)
+const HEAD_Z = -0.582 // the head's centre, side to side
 const b = readFileSync(src)
 const jl = b.readUInt32LE(12)
 const j = JSON.parse(b.subarray(20, 20 + jl).toString())
@@ -39,7 +40,9 @@ for (const mesh of j.meshes)
       const [a, c, d] = [idx[t], idx[t + 1], idx[t + 2]]
       // Above the hairline everywhere; behind the face (x < BACK) the hair runs further down, over the
       // back and sides of the head, so it wraps the skull instead of sitting on it like a hat.
-      const inHair = (i) => wy(i) > CUT || (wy(i) > LOW && pos[i * 3] < BACK)
+      // over the ears the side spikes come down too
+      const side = (i) => Math.abs(-pos[i * 3 + 1] - HEAD_Z) > 0.0095
+      const inHair = (i) => wy(i) > CUT || (wy(i) > LOW && (pos[i * 3] < BACK || side(i)))
       if (inHair(a) && inHair(c) && inHair(d)) I.push(add(a), add(c), add(d))
     }
   }
