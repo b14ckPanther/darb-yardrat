@@ -186,25 +186,38 @@ export class Hero {
         this.regrab = 0.35
         b.vy = 0
         this.play('fallIdle', 0.15)
-      } else if (a.jumpPressed || a.up || dir === L.side) {
+      } else if (a.jumpPressed || a.up || (dir === L.side && L.t > 0.12)) {
         L.phase = 'climb'
         L.t = 0
-        this.play('climbTop', 0.05, CLIMB_SPEED)
+        // a tucked mid-jump pose while he hauls himself up and over
+        this.play('runJump', 0.06, 0, 0.32)
         sfx.wallJump()
       }
     } else {
-      const total = (clipMeta.get('climbTop')?.duration ?? 4) / CLIMB_SPEED
-      const k = Math.min(1, L.t / total)
-      // The clip lifts the body itself; the feet follow over the edge in the second half.
-      const over = THREE.MathUtils.smoothstep(k, 0.45, 1)
-      b.x = L.x0 + (L.toX - L.x0) * over
-      if (k >= 1) {
+      // Pull up first, clear of the edge, then step over onto the top: the body never passes
+      // through the rock.
+      const UP = 0.22
+      const OVER = 0.18
+      const ease = (u: number) => 1 - (1 - u) * (1 - u)
+      if (L.t < UP) {
+        b.x = L.x0
+        b.y = L.y0 + (L.top + 0.35 - L.y0) * ease(L.t / UP)
+      } else {
+        const u = Math.min(1, (L.t - UP) / OVER)
+        b.x = L.x0 + (L.toX - L.x0) * ease(u)
+        b.y = L.top + 0.35 * (1 - u)
+      }
+      if (L.t >= UP + OVER) {
         b.x = L.toX
         b.y = L.top
+        b.vx = 0
+        b.vy = 0
         b.grounded = true
         this.wasGrounded = true
         this.ledge = null
-        this.play('idle', 0)
+        this.landTimer = 0.15
+        this.events.land(b.x, b.y, false)
+        sfx.land()
       }
     }
     this.animate(dt, false, time)
@@ -364,7 +377,7 @@ export class Hero {
       } else if (this.special !== 'none') {
         this.play('idle', 0.2)
       } else if (this.flying) {
-        this.play('fallIdle', 0.3, 0.35)
+        this.play('idle', 0.3, 0.4)
       } else if (this.hurtTimer > 0) {
         // the impact clip is already playing
       } else if (!b.grounded) {
@@ -383,9 +396,7 @@ export class Hero {
 
     // Face the way you're going, turning through the camera so you see Nour's face as he turns.
     const want = this.facing > 0 ? Math.PI / 2 : -Math.PI / 2
-    // Gathering the beam turns the body three-quarters toward the camera so you see the cupped hands.
-    const turn =
-      this.special === 'cup' ? 0.85 * this.facing : transmitting ? 0.35 * this.facing : want
+    const turn = transmitting ? 0.35 * this.facing : want
     this.yaw += (turn - this.yaw) * Math.min(1, dt * 14)
     this.figure.rotation.y = this.yaw
 
@@ -407,10 +418,18 @@ export class Hero {
 
   private syncRoot() {
     this.root.position.set(this.body.x, this.body.y, 0)
-    // In flight the body leans into its movement: forward when moving sideways, back when rising.
-    const target = this.flying ? THREE.MathUtils.clamp(-this.body.vx / MOVE.flySpeed, -1, 1) * 0.55 : 0
-    this.lean += (target - this.lean) * 0.12
+    // In flight the body stays straight and points where it's going: head-first sideways like
+    // Superman, upright going up, diving head-down going down. Hovering keeps it upright.
+    const b = this.body
+    const speed = Math.hypot(b.vx, b.vy)
+    const target = this.flying && speed > 1.5 ? Math.atan2(-b.vx, b.vy) : 0
+    let d = target - this.lean
+    d = Math.atan2(Math.sin(d), Math.cos(d)) // turn the short way round
+    this.lean += d * 0.14
+    // rotate about the body's middle, not the feet
+    const c = 0.95
     this.root.rotation.z = this.lean
+    this.root.position.set(b.x + c * Math.sin(this.lean), b.y + c - c * Math.cos(this.lean), 0)
   }
 
   /** Aims a bone so the direction to its child points at a world target, blended by weight. */
@@ -437,19 +456,37 @@ export class Hero {
     const head = B.Head.getWorldPosition(new THREE.Vector3())
     const chest = B.Chest.getWorldPosition(new THREE.Vector3())
 
-    // Powering up (and transforming): side-on, in profile like a 2D sprite. A crouch with knees bent,
-    // elbows drawn back and fists clenched low at the hips, the arms making an L.
+    // The stance shared by powering up, transforming and the kamehameha: side-on, in profile like a 2D
+    // sprite, knees bent in a deep crouch with the feet planted where they were.
     const wc = this.poseWeight.charge
-    if (wc > 0.001) {
-      const shake = Math.sin(time * 60) * 0.006 * wc
-      // where the feet are now, so they stay planted when the body sinks
+    const wcup = this.poseWeight.cup
+    const wth = this.poseWeight.thrust
+    const wcr = Math.max(wc, wcup, wth)
+    const q = new THREE.Quaternion()
+    const bf = new THREE.Vector3()
+    const br = new THREE.Vector3()
+    if (wcr > 0.001) {
+      const shake = Math.sin(time * 60) * 0.006 * Math.max(wc, wcup)
       const feet = { R: B.FootR.getWorldPosition(new THREE.Vector3()), L: B.FootL.getWorldPosition(new THREE.Vector3()) }
-      fig.position.set(shake, -0.2 * wc, 0)
+      fig.position.set(shake, -0.22 * wcr, 0)
       fig.updateWorldMatrix(true, true)
-      const q = fig.getWorldQuaternion(new THREE.Quaternion())
-      const bf = new THREE.Vector3(0, 0, 1).applyQuaternion(q) // the body's forward
-      const br = new THREE.Vector3(-1, 0, 0).applyQuaternion(q) // the body's right
-      const c = B.Chest.getWorldPosition(new THREE.Vector3())
+      fig.getWorldQuaternion(q)
+      bf.set(0, 0, 1).applyQuaternion(q) // the body's forward
+      br.set(-1, 0, 0).applyQuaternion(q) // the body's right
+      for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
+        const [thigh, shin, foot] = s > 0 ? [B.ThighR, B.ShinR, B.FootR] : [B.ThighL, B.ShinL, B.FootL]
+        const hip = thigh.getWorldPosition(new THREE.Vector3())
+        const ankle = s > 0 ? feet.R : feet.L
+        const knee = hip.clone().lerp(ankle, 0.5).addScaledVector(bf, 0.26).addScaledVector(side, 0.06)
+        this.aim(thigh, shin, knee, wcr)
+        this.aim(shin, foot, ankle, wcr)
+      }
+    } else fig.position.set(0, 0, 0)
+    const c = B.Chest.getWorldPosition(new THREE.Vector3())
+
+    // Powering up: elbows drawn back and fists clenched low at the hips, the arms making an L.
+    if (wc > 0.001) {
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
@@ -457,15 +494,8 @@ export class Hero {
         const fist = c.clone().addScaledVector(side, 0.2).add(new THREE.Vector3(0, -0.4, 0)).addScaledVector(bf, 0.14)
         this.aim(arm, fore, elbow, wc)
         this.aim(fore, hand, fist, wc)
-        // knees bend forward and a little out, feet stay where they were
-        const [thigh, shin, foot] = s > 0 ? [B.ThighR, B.ShinR, B.FootR] : [B.ThighL, B.ShinL, B.FootL]
-        const hip = thigh.getWorldPosition(new THREE.Vector3())
-        const ankle = s > 0 ? feet.R : feet.L
-        const knee = hip.clone().lerp(ankle, 0.5).addScaledVector(bf, 0.24).addScaledVector(side, 0.06)
-        this.aim(thigh, shin, knee, wc)
-        this.aim(shin, foot, ankle, wc)
       }
-    } else fig.position.set(0, 0, 0)
+    }
 
     // Ki blast: the right palm thrust forward.
     const wb = this.poseWeight.blast
@@ -485,31 +515,30 @@ export class Hero {
       B.Head.rotateX(0.12 * wt)
     }
 
-    // The beam, gathering: both hands drawn back to the hip, wrists together, palms cupped around the ki.
-    const wcup = this.poseWeight.cup
+    // The kamehameha, gathering: from the crouch, both hands drawn back to the rear hip, wrists
+    // together, palms cupped around the ki. The cup sits on the camera's side of the body so it shows.
     if (wcup > 0.001) {
-      const cup = chest.clone().addScaledVector(forward, -0.34).add(new THREE.Vector3(0, -0.4, 0.16))
+      const cup = c.clone().addScaledVector(bf, -0.32).add(new THREE.Vector3(0, -0.42, 0.22))
       for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = chest.clone().addScaledVector(forward, -0.5).add(new THREE.Vector3(0, -0.18, 0)).add(side(s).clone().multiplyScalar(0.3))
+        const elbow = c.clone().addScaledVector(bf, -0.46).addScaledVector(side, 0.18).add(new THREE.Vector3(0, -0.2, 0))
         this.aim(arm, fore, elbow, wcup)
-        this.aim(fore, hand, cup.clone().add(side(s).clone().multiplyScalar(0.06)), wcup)
+        this.aim(fore, hand, cup.clone().add(new THREE.Vector3(0, s * 0.04, 0)), wcup)
       }
-      B.Spine1.rotateY(-0.25 * wcup * f)
-      fig.position.y = -0.1 * wcup
+      B.Spine1.rotateX(0.12 * wcup) // lean into it
     }
 
-    // The beam, firing: both arms thrust straight out, palms together.
-    const wth = this.poseWeight.thrust
+    // The kamehameha, firing: still crouched, both arms thrust straight out, palms together.
     if (wth > 0.001) {
       for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = chest.clone().addScaledVector(forward, 0.55).add(new THREE.Vector3(0, -0.02, 0)).add(side(s).clone().multiplyScalar(0.16))
-        const palm = chest.clone().addScaledVector(forward, 1.4).add(side(s).clone().multiplyScalar(0.06))
+        const elbow = c.clone().addScaledVector(bf, 0.55).addScaledVector(side, 0.1).add(new THREE.Vector3(0, -0.05, 0))
+        const palm = c.clone().addScaledVector(bf, 1.4).addScaledVector(side, 0.04).add(new THREE.Vector3(0, -0.05, 0))
         this.aim(arm, fore, elbow, wth)
         this.aim(fore, hand, palm, wth)
       }
-      fig.position.y = -0.12 * wth
     }
 
     // Where the ki sits: between the palms.
@@ -518,9 +547,6 @@ export class Hero {
     this.hands.copy(B.HandR.getWorldPosition(V1)).add(B.HandL.getWorldPosition(V2)).multiplyScalar(0.5)
   }
 }
-
-/** The climb clip is a slow, careful 4 s climb; played this much faster it reads as a quick mantle. */
-const CLIMB_SPEED = 3.4
 
 const V1 = new THREE.Vector3()
 const V2 = new THREE.Vector3()

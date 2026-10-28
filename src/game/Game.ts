@@ -996,7 +996,7 @@ export class Game {
     this.run.ki -= KI.waveCost
     sfx.waveFire(w.power)
     w.dir = h.facing
-    w.y = b.y + 1.32
+    w.y = b.y + 1.12 // chest height in the crouch
     // Trace the path: through cracked stone (it breaks as the beam reaches it), to the first solid wall.
     const x0 = b.x + w.dir * 1.2
     const maxLen = 12 + w.power * 20
