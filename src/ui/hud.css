@@ -95,8 +95,8 @@ body {
   background: radial-gradient(circle at 35% 35%, #fff3c4, var(--gold) 60%, #9a6a22);
 }
 .loot .gem::before {
-  transform: rotate(45deg) scale(0.85);
-  background: linear-gradient(135deg, #d7f5c8, var(--sprout));
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffe0a8, #ff9a2a 55%, #c25a10);
 }
 .loot .secret::before {
   content: '✦';

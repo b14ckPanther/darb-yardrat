@@ -15,7 +15,7 @@ import {
   buildCoins,
   buildCracked,
   buildCrystal,
-  buildGem,
+  buildDragonBall,
   buildLantern,
   buildPlanks,
   buildSeal,
@@ -184,8 +184,9 @@ export class Game {
     this.coinAlive = L.coins.map(() => true)
     this.scene.add(this.coinMesh)
 
-    for (const g of L.gems) {
-      const obj = buildGem()
+    // The level's seven gems are the seven dragon balls, in the order you'd find them.
+    for (const [i, g] of L.gems.entries()) {
+      const obj = buildDragonBall(this.assets.dragonballs.scene, (i % 7) + 1)
       const base = new THREE.Vector3(g.x + 0.5, -g.y - 0.5, 0)
       obj.position.copy(base)
       this.gems.push({ obj, alive: true, base })
@@ -376,7 +377,7 @@ export class Game {
     for (const g of this.gems) {
       if (!g.alive) continue
       g.obj.position.y = g.base.y + Math.sin(t * 1.6 + g.base.x) * 0.1
-      g.obj.rotation.y = t * 1.2
+      g.obj.rotation.y = Math.sin(t * 0.9 + g.base.x) * 0.45 // sway, keeping the stars toward the camera
     }
     for (const c of this.crystals) {
       c.obj.rotation.y = t * 0.6
@@ -581,8 +582,8 @@ export class Game {
       this.scene.remove(g.obj)
       this.run.gems++
       sfx.gem()
-      this.particles.burst({ x: g.base.x, y: g.base.y, count: 30, color: [COL.sprout, 0xffffff], speed: [1, 5], life: [0.3, 0.8], size: [0.06, 0.14] })
-      this.hud.toast('Gem', `${this.run.gems} / ${this.level.gems.length}`)
+      this.particles.burst({ x: g.base.x, y: g.base.y, count: 40, color: [0xffa030, 0xffd27a, 0xffffff], speed: [1, 5], life: [0.3, 0.8], size: [0.06, 0.14] })
+      this.hud.toast('Dragon Ball', `${this.run.gems} / ${this.level.gems.length}`)
     }
   }
 
@@ -1126,7 +1127,7 @@ export class Game {
     this.hud.end(
       [
         ['Coins', `${this.run.coins} / ${this.level.coins.length}`],
-        ['Gems', `${this.run.gems} / ${this.level.gems.length}`],
+        ['Dragon Balls', `${this.run.gems} / ${this.level.gems.length}`],
         ['Secrets', `${this.run.secretsFound.length} / ${this.level.secrets.length}`],
         ['Time', `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`],
         ['Power', Math.round(this.run.power).toLocaleString('en-US')],
