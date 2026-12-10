@@ -2,7 +2,7 @@
 
 A side-scrolling 3D adventure through the Darb world, played as my own avatar with my own motion-captured animations.
 
-![Running through the first region at dusk](docs/readme/springs.webp)
+![Running off a cliff edge toward the plank crossing in The Springs](docs/readme/run.webp)
 
 ## What it is
 
@@ -13,7 +13,7 @@ real 3D built on top of it. Region 1, The Springs, is playable: a dusk meadow, a
 teleporting, a cracked pillar, a waterfall cave, a wall-jump shaft, a plank crossing over a thorn valley and a shrine,
 with four hidden secrets along the way.
 
-![Charging the beam](docs/readme/charge.webp)
+![Firing an energy blast, with a fog wisp floating behind](docs/readme/blast.webp)
 
 ## Controls
 
@@ -61,7 +61,7 @@ stone. Stone lanterns are checkpoints.
 - **Audio.** Effects are synthesized with the Web Audio API and mixed with a few recorded clips. A music player
   shuffles and crossfades local tracks and ducks under big moments (`src/audio/`).
 
-![The charged beam firing](docs/readme/beam.webp)
+![The charged beam fired across the valley](docs/readme/beam.webp)
 
 ## Stack
 
