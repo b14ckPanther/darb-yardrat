@@ -1,42 +1,40 @@
-import { TILE_ID } from '../art/textures'
-
 // Builds a level from readable calls ("ground from x to x at this height", "a plank here")
 // instead of a hand-typed grid, which is easy to get wrong at 200 tiles wide.
-// All positions are in tiles. Entity positions name the tile the thing stands in.
+// Positions are grid cells: x grows to the right, rows grow downward. One cell is one metre.
 
-type Cell = '.' | '#' | 'S' | 'C' | '=' | 't'
+export type Cell = '.' | '#' | 'S' | 'C' | '=' | 't'
 export type Point = { x: number; y: number }
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export type Level = {
   w: number
   h: number
-  tiles: number[][] // -1 = empty
+  grid: Cell[][]
   player: Point
   coins: Point[]
   gems: Point[]
+  crystals: Point[]
   lanterns: Point[]
   wisps: Point[]
   signs: Array<Point & { text: string }>
   seal: Point
   waterfalls: Array<{ x: number; top: number; bottom: number }>
-  water: Rect[]
   secrets: Array<Rect & { name: string }>
   backwalls: Rect[]
 }
 
 export class LevelBuilder {
   private grid: Cell[][]
-  private lv: Omit<Level, 'tiles' | 'w' | 'h'> = {
+  private lv: Omit<Level, 'grid' | 'w' | 'h'> = {
     player: { x: 2, y: 2 },
     coins: [],
     gems: [],
+    crystals: [],
     lanterns: [],
     wisps: [],
     signs: [],
     seal: { x: 0, y: 0 },
     waterfalls: [],
-    water: [],
     secrets: [],
     backwalls: [],
   }
@@ -87,6 +85,11 @@ export class LevelBuilder {
     this.lv.gems.push({ x, y })
   }
 
+  /** A ki crystal: a signature you can lock onto with Instant Transmission. */
+  crystal(x: number, y: number) {
+    this.lv.crystals.push({ x, y })
+  }
+
   lantern(x: number, y: number) {
     this.lv.lanterns.push({ x, y })
   }
@@ -107,10 +110,6 @@ export class LevelBuilder {
     this.lv.waterfalls.push({ x, top, bottom })
   }
 
-  water(x0: number, x1: number, top: number, bottom: number) {
-    this.lv.water.push({ x: x0, y: top, w: x1 - x0 + 1, h: bottom - top + 1 })
-  }
-
   /** Dark rock drawn behind an enclosed space, like a cave or a secret room. */
   backwall(x: number, y: number, w: number, h: number) {
     this.lv.backwalls.push({ x, y, w, h })
@@ -121,40 +120,13 @@ export class LevelBuilder {
   }
 
   done(): Level {
-    // Cracked stone doesn't count as cover: whatever is under it should look right once it's blasted away.
-    const solid = (x: number, y: number) => y >= 0 && ['#', 'S'].includes(this.grid[y][x])
-    // How many solid tiles sit above this one; deeper tiles are drawn darker.
-    const depth = (x: number, y: number) => {
-      let d = 0
-      while (d < 4 && solid(x, y - d - 1)) d++
-      return d
-    }
-    const tiles = this.grid.map((row, y) =>
-      row.map((c, x) => {
-        const d = depth(x, y)
-        switch (c) {
-          case '#':
-            return d === 0 ? TILE_ID.grass : d < 3 ? TILE_ID.earth : (x * 7 + y * 13) % 11 === 0 ? TILE_ID.rootEarth : TILE_ID.deepEarth
-          case 'S':
-            return d === 0 ? TILE_ID.mossStone : d < 3 ? TILE_ID.stone : TILE_ID.deepStone
-          case 'C':
-            return TILE_ID.cracked
-          case '=':
-            return TILE_ID.plank
-          case 't':
-            return TILE_ID.thorns
-          default:
-            return -1
-        }
-      }),
-    )
-    // A waterfall falls through planks and stops at the first solid tile below its top.
-    const passable = (t: number | undefined) => t === -1 || t === TILE_ID.plank
+    const passable = (c: Cell | undefined) => c === '.' || c === '='
+    // A waterfall falls through planks and stops at the first solid cell below its top.
     const waterfalls = this.lv.waterfalls.map((f) => {
       let bottom = f.top
-      while (bottom < f.bottom && passable(tiles[bottom]?.[f.x])) bottom++
+      while (bottom < f.bottom && passable(this.grid[bottom]?.[f.x])) bottom++
       return { ...f, bottom }
     })
-    return { w: this.w, h: this.h, tiles, ...this.lv, waterfalls }
+    return { w: this.w, h: this.h, grid: this.grid, ...this.lv, waterfalls }
   }
 }
