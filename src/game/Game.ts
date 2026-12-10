@@ -116,6 +116,9 @@ export class Game {
   private cracked = new Map<string, THREE.Mesh>()
   private blasts: Blast[] = []
   private blastLight = new THREE.PointLight(COL.ki, 0, 9, 1.5)
+  // Lights are never added or removed mid-game: a change in the number of lights makes three.js
+  // recompile every material, which freezes the game. They switch off with intensity 0 instead.
+  private waveLight = new THREE.PointLight(COL.ki, 0, 10, 1.5)
   private seal!: THREE.Group
   private sealPos = new THREE.Vector3()
   private waterfalls: THREE.Mesh[] = []
@@ -151,7 +154,7 @@ export class Game {
   ) {
     this.renderer = new Renderer(host, this.scene, this.camera)
     this.atmos = new Atmosphere(this.scene)
-    this.scene.add(this.particles.points, this.blastLight)
+    this.scene.add(this.particles.points, this.blastLight, this.waveLight)
     this.build()
     window.addEventListener('resize', () => this.particles.setScale(window.innerHeight * 0.9))
     this.particles.setScale(window.innerHeight * 0.9)
@@ -263,6 +266,37 @@ export class Game {
     this.camPos.set(this.hero.body.x + 3, this.hero.body.y + 2.2, CAM_DIST)
     this.camLook.set(this.hero.body.x + 3, this.hero.body.y + 1.2, 0)
     this.applyLight()
+    this.warmUp()
+  }
+
+  /**
+   * Compiles every shader the game will need before play starts: things that only appear later (the
+   * Super Saiyan body and hair, the beam, the ki ball, blasts) would otherwise compile on first use and
+   * stall that frame.
+   */
+  private warmUp() {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1, 64),
+      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    )
+    const extras: THREE.Object3D[] = [buildWaveBeam(), buildKiBall(), buildBlast(false), buildBlast(true, true), ring]
+    extras.forEach((e) => this.scene.add(e))
+    const hidden: THREE.Object3D[] = [this.hair]
+    if (this.hero.superBody) hidden.push(this.hero.superBody)
+    hidden.forEach((o) => (o.visible = true))
+    // Render one real frame through the post-processing chain with nothing culled, so the shaders are
+    // compiled exactly as play uses them (into the effect buffers, plus every shadow-depth variant).
+    const culled: THREE.Object3D[] = []
+    this.scene.traverse((o) => {
+      if (o.frustumCulled) {
+        o.frustumCulled = false
+        culled.push(o)
+      }
+    })
+    this.renderer.render(0)
+    culled.forEach((o) => (o.frustumCulled = true))
+    hidden.forEach((o) => (o.visible = false))
+    extras.forEach((e) => this.scene.remove(e))
   }
 
   start() {
@@ -590,7 +624,11 @@ export class Game {
     for (const g of this.gems) {
       if (!g.alive || Math.abs(g.base.x - cx) > 0.7 || Math.abs(g.base.y - cy) > 1.2) continue
       g.alive = false
-      this.scene.remove(g.obj)
+      // hide the ball, but keep its light in the scene (switched off) so nothing recompiles
+      g.obj.traverse((o) => {
+        if ((o as THREE.PointLight).isLight) (o as THREE.PointLight).intensity = 0
+        else if (o !== g.obj) o.visible = false
+      })
       this.run.gems++
       sfx.gem()
       this.particles.burst({ x: g.base.x, y: g.base.y, count: 40, color: [0xffa030, 0xffd27a, 0xffffff], speed: [1, 5], life: [0.3, 0.8], size: [0.06, 0.14] })
@@ -911,8 +949,8 @@ export class Game {
         return
       }
       const ball = buildKiBall()
-      const light = new THREE.PointLight(COL.ki, 0, 10, 1.5)
-      this.scene.add(ball, light)
+      const light = this.waveLight
+      this.scene.add(ball)
       h.special = 'cup'
       w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.kameCharge(), stopBlast: null, hold: 0, beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
     }
@@ -1048,7 +1086,8 @@ export class Game {
     w.stopHum?.()
     // a beam cut shorter than the recording fades its sound out with it
     if (w.stopBlast && w.hold < KAME_BLAST_TIME - 0.1) w.stopBlast(0.3)
-    this.scene.remove(w.ball, w.light)
+    this.scene.remove(w.ball)
+    w.light.intensity = 0
     if (w.beam) this.scene.remove(w.beam)
     this.hero.special = 'none'
     this.wave = null
