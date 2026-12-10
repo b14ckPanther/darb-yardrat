@@ -1,29 +1,24 @@
-import '@fontsource/pixelify-sans/400.css'
-import Phaser from 'phaser'
-import { PAL, VIEW_H, VIEW_W } from './config'
-import { BootScene } from './scenes/BootScene'
-import { GameScene } from './scenes/GameScene'
-import { HudScene } from './scenes/HudScene'
+import '@fontsource/zen-old-mincho/400.css'
+import '@fontsource/zen-old-mincho/900.css'
+import '@fontsource/geist-sans/400.css'
+import '@fontsource/geist-sans/600.css'
+import '@fontsource/geist-mono/500.css'
+import '@fontsource/geist-mono/600.css'
+import * as THREE from 'three'
+import { loadAssets } from './engine/assets'
+import { Game } from './game/Game'
+import { Hud } from './ui/hud'
 
-const game = new Phaser.Game({
-  type: Phaser.WEBGL,
-  parent: 'game',
-  width: VIEW_W,
-  height: VIEW_H,
-  backgroundColor: PAL.night,
-  pixelArt: true,
-  roundPixels: true,
-  scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-  },
-  input: { gamepad: true },
-  physics: {
-    default: 'arcade',
-    arcade: { gravity: { x: 0, y: 0 }, tileBias: 20, debug: false },
-  },
-  scene: [BootScene, GameScene, HudScene],
-})
+async function boot() {
+  const hud = new Hud()
+  // Texture decoding needs a renderer to check GPU support; a small throwaway one does.
+  const probe = new THREE.WebGLRenderer()
+  const assets = await loadAssets(probe, (p) => hud.progress(p))
+  probe.dispose()
+  const game = new Game(document.getElementById('game')!, assets, hud)
+  game.start()
+  // Dev-only handle for automated playtests. Stripped from production builds.
+  if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
+}
 
-// Dev-only handle for automated playtests (teleporting, reading state). Stripped from production builds.
-if (import.meta.env.DEV) (window as unknown as { __game: Phaser.Game }).__game = game
+void boot()

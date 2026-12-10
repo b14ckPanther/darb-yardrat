@@ -1,0 +1,53 @@
+import * as THREE from 'three'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import { buildLib, type AnimLib } from '../character/anims'
+
+// The models come from Nour's World, compressed the same way (meshopt geometry, KTX2 textures).
+
+export type Assets = {
+  hero: GLTF
+  anims: AnimLib
+  trees: GLTF
+  rocks: GLTF
+  plants: GLTF
+  mountains: GLTF
+}
+
+const base = import.meta.env.BASE_URL
+
+export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: number) => void): Promise<Assets> {
+  const ktx2 = new KTX2Loader().setTranscoderPath(`${base}basis/`).detectSupport(renderer)
+  const gltf = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder)
+
+  const files = ['owner', 'trees', 'rocks', 'plants', 'mountains'] as const
+  const weights = { owner: 1.8, trees: 0.9, rocks: 1.4, plants: 0.3, mountains: 1.3, anims: 0.5 }
+  const total = Object.values(weights).reduce((a, b) => a + b, 0)
+  const done: Record<string, number> = {}
+  const report = () => onProgress(Object.entries(done).reduce((a, [k, v]) => a + v * weights[k as keyof typeof weights], 0) / total)
+
+  const models = await Promise.all(
+    files.map((f) =>
+      gltf.loadAsync(`${base}models/${f}.glb`, (e) => {
+        done[f] = e.total ? e.loaded / e.total : 0
+        report()
+      }),
+    ),
+  )
+  const animBuf = await fetch(`${base}models/visitor-anims.bin`).then((r) => {
+    if (!r.ok) throw new Error(`anims: ${r.status}`)
+    return r.arrayBuffer()
+  })
+  done.anims = 1
+  report()
+
+  const [hero, trees, rocks, plants, mountains] = models
+  // Fit the clips to Nour's own legs, measured from the model's rest pose.
+  hero.scene.updateMatrixWorld(true)
+  const hips = hero.scene.getObjectByName('Hips')!
+  const thigh = hero.scene.getObjectByName('ThighL')!
+  const leg = thigh.getWorldPosition(new THREE.Vector3()).y
+  const anims = buildLib(animBuf, hips.position.clone(), leg)
+  return { hero, anims, trees, rocks, plants, mountains }
+}
