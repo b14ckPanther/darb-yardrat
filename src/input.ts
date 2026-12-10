@@ -1,7 +1,8 @@
 // Turns keyboard and gamepad into actions, so the game never asks about keys.
 // Keyboard: ← → or A D run · SPACE / ↑ / W jump · X or J ki blast · hold C or K power up
 //           · hold Q or E Instant Transmission (← → choose a target, release to teleport)
-// Gamepad:  stick or d-pad · A jump · X blast · B or right trigger power up · Y or left trigger transmission
+//           · hold V or L to gather the beam, release to fire it · F fly (↑ ↓ to rise and dive) · T transform
+// Gamepad:  stick or d-pad · A jump · X blast · B or right trigger power up · Y or left trigger transmission · right bumper beam · left bumper fly · select transform
 
 export type Actions = {
   left: boolean
@@ -11,6 +12,12 @@ export type Actions = {
   firePressed: boolean
   charge: boolean
   transmit: boolean
+  beam: boolean
+  beamPressed: boolean
+  up: boolean
+  down: boolean
+  flyPressed: boolean
+  superPressed: boolean
   leftPressed: boolean
   rightPressed: boolean
   anyPressed: boolean
@@ -23,6 +30,11 @@ const KEYS = {
   fire: ['KeyX', 'KeyJ'],
   charge: ['KeyC', 'KeyK'],
   transmit: ['KeyQ', 'KeyE'],
+  beam: ['KeyV', 'KeyL'],
+  up: ['ArrowUp', 'KeyW'],
+  down: ['ArrowDown', 'KeyS'],
+  fly: ['KeyF'],
+  super: ['KeyT'],
 }
 
 export class Input {
@@ -55,6 +67,11 @@ export class Input {
       fire: btn(2),
       charge: btn(1) || (pad?.buttons[7]?.value ?? 0) > 0.4,
       transmit: btn(3) || (pad?.buttons[6]?.value ?? 0) > 0.4,
+      beam: btn(5),
+      up: (pad ? pad.axes[1] : 0) < -0.35 || btn(12),
+      down: (pad ? pad.axes[1] : 0) > 0.35 || btn(13),
+      fly: btn(4),
+      super: btn(8) || btn(11),
     }
     const edge = (k: keyof typeof p) => p[k] && !this.prevPad[k]
     const out: Actions = {
@@ -65,6 +82,12 @@ export class Input {
       firePressed: tapped('fire') || edge('fire'),
       charge: held('charge') || p.charge,
       transmit: held('transmit') || p.transmit,
+      beam: held('beam') || p.beam,
+      beamPressed: tapped('beam') || edge('beam'),
+      up: held('up') || p.up,
+      down: held('down') || p.down,
+      flyPressed: tapped('fly') || edge('fly'),
+      superPressed: tapped('super') || edge('super'),
       leftPressed: tapped('left') || edge('left'),
       rightPressed: tapped('right') || edge('right'),
       anyPressed: this.latched.size > 0 || Object.keys(p).some((k) => edge(k as keyof typeof p)),

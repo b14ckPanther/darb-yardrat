@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import type { AnimLib } from '../character/anims'
+import { clipMeta, type AnimLib } from '../character/anims'
 import { HERO, KI, MOVE } from '../config'
 import { sfx } from '../audio/sfx'
 import type { Actions } from '../input'
@@ -13,7 +13,7 @@ export type HeroEvents = {
   jump: (x: number, y: number) => void
 }
 
-type Pose = 'charge' | 'blast' | 'transmit'
+type Pose = 'charge' | 'blast' | 'transmit' | 'cup' | 'thrust'
 
 /**
  * Nour: the body that moves through the grid, and the real 3D figure that plays motion-captured clips
@@ -26,6 +26,19 @@ export class Hero {
   frozen = false
   invulnUntil = 0
   charging = false
+  /** The beam move: 'cup' gathers ki at the hip, 'thrust' fires it. Locks movement while set. */
+  special: 'none' | 'cup' | 'thrust' | 'power' = 'none'
+  /** Super Saiyan: faster and higher, set by the game while transformed. */
+  speedBoost = 1
+  jumpBoost = 1
+  /** Flying: no gravity, free movement in every direction. The game drains ki while it's on. */
+  flying = false
+  private lean = 0
+  /** Hanging from a ledge, or climbing over it. */
+  private ledge: { phase: 'hang' | 'climb'; t: number; x0: number; y0: number; top: number; toX: number; side: 1 | -1 } | null = null
+  private regrab = 0
+  /** World position between the palms, updated every frame. */
+  readonly hands = new THREE.Vector3()
   fullyCharged = false
 
   private figure: THREE.Object3D
@@ -33,7 +46,7 @@ export class Hero {
   private actions = new Map<string, THREE.AnimationAction>()
   private current: THREE.AnimationAction | null = null
   private bones: Record<string, THREE.Object3D> = {}
-  private poseWeight: Record<Pose, number> = { charge: 0, blast: 0, transmit: 0 }
+  private poseWeight: Record<Pose, number> = { charge: 0, blast: 0, transmit: 0, cup: 0, thrust: 0 }
   private coyote = 0
   private buffer = 0
   private wallLock = 0
@@ -62,12 +75,12 @@ export class Hero {
         m.frustumCulled = false
       }
     })
-    for (const n of ['Hips', 'Spine1', 'Chest', 'Neck', 'Head', 'ArmR', 'ForeArmR', 'HandR', 'ArmL', 'ForeArmL', 'HandL'])
+    for (const n of ['Hips', 'Spine1', 'Chest', 'Neck', 'Head', 'ArmR', 'ForeArmR', 'HandR', 'ArmL', 'ForeArmL', 'HandL', 'ThighR', 'ShinR', 'FootR', 'ThighL', 'ShinL', 'FootL'])
       this.bones[n] = this.figure.getObjectByName(n)!
     this.root.add(this.figure)
     this.mixer = new THREE.AnimationMixer(this.figure)
     for (const [name, clip] of lib) this.actions.set(name, this.mixer.clipAction(clip))
-    for (const n of ['jump', 'runJump', 'land', 'hardLand', 'impact']) {
+    for (const n of ['jump', 'runJump', 'land', 'hardLand', 'impact', 'climbTop']) {
       const a = this.actions.get(n)
       if (a) {
         a.setLoop(THREE.LoopOnce, 1)
@@ -101,6 +114,115 @@ export class Hero {
     this.syncRoot()
   }
 
+  /**
+   * Fixes an object (built facing +z, up +y, centred on the crown) to the top of the head, so it
+   * follows every turn and nod of the animation. Call while the figure is in its rest pose.
+   */
+  attachToHead(obj: THREE.Object3D) {
+    const head = this.bones.Head
+    this.figure.updateWorldMatrix(true, true)
+    // The head bone sits at the base of the skull; the crown is about 16 cm above it on this avatar.
+    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.16, 0))
+    obj.position.copy(crown)
+    obj.quaternion.copy(this.figure.getWorldQuaternion(new THREE.Quaternion()))
+    obj.updateMatrixWorld(true)
+    const local = head.matrixWorld.clone().invert().multiply(obj.matrixWorld)
+    local.decompose(obj.position, obj.quaternion, obj.scale)
+    head.add(obj)
+  }
+
+  /** The climb clip's rise, fitted to Nour's legs: how far below the ledge his feet hang. */
+  private get hangDrop() {
+    return clipMeta.get('climbTop')?.rise ?? 1.45
+  }
+
+  /**
+   * Looks for a ledge right in front of the hands: a solid block (or a plank's end) whose top is within
+   * reach, with room above it to stand. Catches it if there is one.
+   */
+  private tryGrab(side: 1 | -1) {
+    const b = this.body
+    const col = Math.floor(b.x + side * (b.w / 2 + 0.15))
+    const free = (c: number, r: number) => {
+      const cell = this.tiles.cell(c, r)
+      return cell === '.' || cell === 't'
+    }
+    let best: number | null = null
+    for (let r = Math.floor(-(b.y + 2.2)); r <= Math.floor(-(b.y + 0.8)); r++) {
+      const cell = this.tiles.cell(col, r)
+      const ledge = this.tiles.solid(cell) || cell === '='
+      if (!ledge || !free(col, r - 1) || !free(col, r - 2)) continue
+      const top = -r
+      if (best === null || Math.abs(top - b.y - this.hangDrop) < Math.abs(best - b.y - this.hangDrop)) best = top
+    }
+    if (best === null) return
+    const top = best
+    // where he hangs: against the ledge, feet one climb-rise below its top
+    const x0 = side > 0 ? col - b.w / 2 - 0.02 : col + 1 + b.w / 2 + 0.02
+    const y0 = top - this.hangDrop
+    // the body must fit there, and the space where he stands after climbing must be clear
+    for (let y = y0 + 0.05; y < y0 + b.h; y += 0.4) if (this.tiles.solidAt(x0, y)) return
+    const toX = side > 0 ? col + b.w / 2 + 0.08 : col + 1 - b.w / 2 - 0.08
+    this.ledge = { phase: 'hang', t: 0, x0, y0, top, toX, side }
+    this.facing = side
+    b.x = x0
+    b.y = y0
+    b.vx = 0
+    b.vy = 0
+    this.play('climbTop', 0.08, 0)
+    sfx.land()
+    this.events.jump(x0 + side * 0.3, top)
+  }
+
+  private updateLedge(dt: number, a: Actions, time: number) {
+    const L = this.ledge!
+    const b = this.body
+    L.t += dt
+    if (L.phase === 'hang') {
+      const dir = (a.right ? 1 : 0) - (a.left ? 1 : 0)
+      if (a.down || dir === -L.side) {
+        // let go
+        this.ledge = null
+        this.regrab = 0.35
+        b.vy = 0
+        this.play('fallIdle', 0.15)
+      } else if (a.jumpPressed || a.up || (dir === L.side && L.t > 0.12)) {
+        L.phase = 'climb'
+        L.t = 0
+        // a tucked mid-jump pose while he hauls himself up and over
+        this.play('runJump', 0.06, 0, 0.32)
+        sfx.wallJump()
+      }
+    } else {
+      // Pull up first, clear of the edge, then step over onto the top: the body never passes
+      // through the rock.
+      const UP = 0.22
+      const OVER = 0.18
+      const ease = (u: number) => 1 - (1 - u) * (1 - u)
+      if (L.t < UP) {
+        b.x = L.x0
+        b.y = L.y0 + (L.top + 0.35 - L.y0) * ease(L.t / UP)
+      } else {
+        const u = Math.min(1, (L.t - UP) / OVER)
+        b.x = L.x0 + (L.toX - L.x0) * ease(u)
+        b.y = L.top + 0.35 * (1 - u)
+      }
+      if (L.t >= UP + OVER) {
+        b.x = L.toX
+        b.y = L.top
+        b.vx = 0
+        b.vy = 0
+        b.grounded = true
+        this.wasGrounded = true
+        this.ledge = null
+        this.landTimer = 0.15
+        this.events.land(b.x, b.y, false)
+        sfx.land()
+      }
+    }
+    this.animate(dt, false, time)
+  }
+
   /** Whether a wall is right next to the body on the given side, sampled at chest and knee height. */
   private wallAt(side: 1 | -1) {
     const b = this.body
@@ -116,6 +238,11 @@ export class Hero {
       this.animate(dt, false, time)
       return
     }
+    if (this.ledge) {
+      this.updateLedge(dt, a, time)
+      return
+    }
+    this.regrab -= dt
     const grounded = b.grounded
     this.coyote = grounded ? MOVE.coyoteTime : this.coyote - dt
     this.buffer = a.jumpPressed ? MOVE.jumpBuffer : this.buffer - dt
@@ -126,7 +253,8 @@ export class Hero {
     this.airTime = grounded ? 0 : this.airTime + dt
 
     // ---- Powering up: plant your feet and gather ki ----
-    this.charging = a.charge && grounded && !a.transmit
+    const locked = this.special !== 'none'
+    this.charging = a.charge && grounded && !a.transmit && !locked && !this.flying
     if (this.charging) {
       const before = this.run.ki
       this.run.ki = Math.min(KI.max, this.run.ki + KI.chargeRate * dt)
@@ -135,40 +263,48 @@ export class Hero {
         this.fullyCharged = true
         sfx.charged()
       }
-    } else this.run.ki = Math.min(KI.max, this.run.ki + KI.regen * dt)
+    } else if (this.speedBoost === 1) this.run.ki = Math.min(KI.max, this.run.ki + KI.regen * dt)
     if (this.run.ki < KI.bigBlastCost) this.fullyCharged = false
 
     // ---- Running ----
     const dir = (a.right ? 1 : 0) - (a.left ? 1 : 0)
-    if (dir !== 0 && this.wallLock <= 0 && !a.transmit) this.facing = dir as 1 | -1
-    const target = this.charging || a.transmit ? 0 : dir * MOVE.runSpeed
-    if (this.wallLock <= 0) {
+    if (dir !== 0 && this.wallLock <= 0 && !a.transmit && !locked) this.facing = dir as 1 | -1
+    const target = this.charging || a.transmit || locked ? 0 : dir * MOVE.runSpeed * this.speedBoost
+    if (this.flying) {
+      // ---- Flying: steer in every direction, with a gentle hover bob when still ----
+      const sp = MOVE.flySpeed * this.speedBoost
+      const vdir = (a.up || a.jumpHeld ? 1 : 0) - (a.down ? 1 : 0)
+      b.vx = approach(b.vx, locked || a.transmit ? 0 : dir * sp, MOVE.flyAccel * dt)
+      b.vy = approach(b.vy, locked || a.transmit ? 0 : vdir * sp * 0.8 + Math.sin(time * 2.6) * 0.35, MOVE.flyAccel * dt)
+    } else if (this.wallLock <= 0) {
       const accel = grounded ? (dir !== 0 ? MOVE.groundAccel : MOVE.groundFriction) : MOVE.airAccel
       b.vx = approach(b.vx, target, accel * dt)
     }
 
     // ---- Walls ----
-    const wall: 0 | 1 | -1 = grounded ? 0 : this.wallAt(1) ? 1 : this.wallAt(-1) ? -1 : 0
+    const wall: 0 | 1 | -1 = grounded || this.flying ? 0 : this.wallAt(1) ? 1 : this.wallAt(-1) ? -1 : 0
     const sliding = wall !== 0 && dir === wall && b.vy < 0
 
     // ---- Gravity, shaped per phase of the jump ----
-    let g = MOVE.gravity
-    if (b.vy < 0) g *= MOVE.fallGravityScale
-    else if (Math.abs(b.vy) < MOVE.apexThreshold && a.jumpHeld) g *= MOVE.apexGravityScale
-    b.vy = Math.max(-MOVE.maxFall, b.vy - g * dt)
-    if (sliding) b.vy = Math.max(b.vy, -MOVE.wallSlideSpeed)
+    if (!this.flying) {
+      let g = MOVE.gravity
+      if (b.vy < 0) g *= MOVE.fallGravityScale
+      else if (Math.abs(b.vy) < MOVE.apexThreshold && a.jumpHeld) g *= MOVE.apexGravityScale
+      b.vy = Math.max(-MOVE.maxFall, b.vy - g * dt)
+      if (sliding) b.vy = Math.max(b.vy, -MOVE.wallSlideSpeed)
+    }
 
     // ---- Jumping ----
-    if (this.buffer > 0 && !a.transmit) {
+    if (this.buffer > 0 && !a.transmit && !locked && !this.flying) {
       if (this.coyote > 0) {
-        b.vy = MOVE.jumpVelocity
+        b.vy = MOVE.jumpVelocity * this.jumpBoost
         this.coyote = 0
         this.buffer = 0
         this.play(Math.abs(b.vx) > 2 ? 'runJump' : 'jump', 0.08, 1.35, 0.12)
         this.events.jump(b.x, b.y)
         sfx.jump()
       } else if (wall !== 0) {
-        b.vy = MOVE.wallJumpY
+        b.vy = MOVE.wallJumpY * this.jumpBoost
         b.vx = -wall * MOVE.wallJumpX
         this.facing = -wall as 1 | -1
         this.wallLock = MOVE.wallJumpLock
@@ -178,11 +314,11 @@ export class Hero {
         sfx.wallJump()
       }
     }
-    if (this.jumpWasHeld && !a.jumpHeld && b.vy > 0) b.vy *= MOVE.jumpCutScale
+    if (this.jumpWasHeld && !a.jumpHeld && b.vy > 0 && !this.flying) b.vy *= MOVE.jumpCutScale
     this.jumpWasHeld = a.jumpHeld
 
     // ---- Firing ----
-    if (a.firePressed && !this.charging && !a.transmit) {
+    if (a.firePressed && !this.charging && !a.transmit && !locked) {
       const big = this.fullyCharged && this.run.ki >= KI.bigBlastCost
       const cost = big ? KI.bigBlastCost : KI.blastCost
       if (this.run.ki >= cost) {
@@ -203,6 +339,9 @@ export class Hero {
       landed = landed || b.grounded
     }
     b.grounded = b.grounded || (landed && b.vy <= 0)
+
+    // ---- Ledges: reach for one while pressing toward it in the air ----
+    if (!b.grounded && !this.flying && !locked && this.regrab <= 0 && dir !== 0 && b.vy < 3) this.tryGrab(dir as 1 | -1)
 
     // ---- Landing ----
     if (b.grounded && !this.wasGrounded) {
@@ -233,7 +372,13 @@ export class Hero {
     const b = this.body
     const speed = Math.abs(b.vx)
     if (!this.frozen) {
-      if (this.hurtTimer > 0) {
+      if (this.ledge) {
+        // the climb clip is already playing
+      } else if (this.special !== 'none') {
+        this.play('idle', 0.2)
+      } else if (this.flying) {
+        this.play('idle', 0.3, 0.4)
+      } else if (this.hurtTimer > 0) {
         // the impact clip is already playing
       } else if (!b.grounded) {
         if (sliding) this.play('fallIdle', 0.12, 0.6)
@@ -251,7 +396,7 @@ export class Hero {
 
     // Face the way you're going, turning through the camera so you see Nour's face as he turns.
     const want = this.facing > 0 ? Math.PI / 2 : -Math.PI / 2
-    const turn = transmitting || this.charging ? 0.35 * (this.facing > 0 ? 1 : -1) : want
+    const turn = transmitting ? 0.35 * this.facing : want
     this.yaw += (turn - this.yaw) * Math.min(1, dt * 14)
     this.figure.rotation.y = this.yaw
 
@@ -259,9 +404,11 @@ export class Hero {
     const ease = (p: Pose, on: boolean, rate = 10) => {
       this.poseWeight[p] += ((on ? 1 : 0) - this.poseWeight[p]) * Math.min(1, dt * rate)
     }
-    ease('charge', this.charging)
+    ease('charge', this.charging || this.special === 'power', this.special === 'power' ? 4 : 10)
     ease('blast', this.blastTimer > 0, 18)
     ease('transmit', transmitting, 12)
+    ease('cup', this.special === 'cup', 9)
+    ease('thrust', this.special === 'thrust', 22)
     this.applyPoses(time)
 
     // Flicker while invulnerable after a hit.
@@ -271,6 +418,18 @@ export class Hero {
 
   private syncRoot() {
     this.root.position.set(this.body.x, this.body.y, 0)
+    // In flight the body stays straight and points where it's going: head-first sideways like
+    // Superman, upright going up, diving head-down going down. Hovering keeps it upright.
+    const b = this.body
+    const speed = Math.hypot(b.vx, b.vy)
+    const target = this.flying && speed > 1.5 ? Math.atan2(-b.vx, b.vy) : 0
+    let d = target - this.lean
+    d = Math.atan2(Math.sin(d), Math.cos(d)) // turn the short way round
+    this.lean += d * 0.14
+    // rotate about the body's middle, not the feet
+    const c = 0.95
+    this.root.rotation.z = this.lean
+    this.root.position.set(b.x + c * Math.sin(this.lean), b.y + c - c * Math.cos(this.lean), 0)
   }
 
   /** Aims a bone so the direction to its child points at a world target, blended by weight. */
@@ -297,19 +456,46 @@ export class Hero {
     const head = B.Head.getWorldPosition(new THREE.Vector3())
     const chest = B.Chest.getWorldPosition(new THREE.Vector3())
 
-    // Power-up: elbows bent, fists low at the sides, chest out.
+    // The stance shared by powering up, transforming and the kamehameha: side-on, in profile like a 2D
+    // sprite, knees bent in a deep crouch with the feet planted where they were.
     const wc = this.poseWeight.charge
+    const wcup = this.poseWeight.cup
+    const wth = this.poseWeight.thrust
+    const wcr = Math.max(wc, wcup, wth)
+    const q = new THREE.Quaternion()
+    const bf = new THREE.Vector3()
+    const br = new THREE.Vector3()
+    if (wcr > 0.001) {
+      const shake = Math.sin(time * 60) * 0.006 * Math.max(wc, wcup)
+      const feet = { R: B.FootR.getWorldPosition(new THREE.Vector3()), L: B.FootL.getWorldPosition(new THREE.Vector3()) }
+      fig.position.set(shake, -0.22 * wcr, 0)
+      fig.updateWorldMatrix(true, true)
+      fig.getWorldQuaternion(q)
+      bf.set(0, 0, 1).applyQuaternion(q) // the body's forward
+      br.set(-1, 0, 0).applyQuaternion(q) // the body's right
+      for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
+        const [thigh, shin, foot] = s > 0 ? [B.ThighR, B.ShinR, B.FootR] : [B.ThighL, B.ShinL, B.FootL]
+        const hip = thigh.getWorldPosition(new THREE.Vector3())
+        const ankle = s > 0 ? feet.R : feet.L
+        const knee = hip.clone().lerp(ankle, 0.5).addScaledVector(bf, 0.26).addScaledVector(side, 0.06)
+        this.aim(thigh, shin, knee, wcr)
+        this.aim(shin, foot, ankle, wcr)
+      }
+    } else fig.position.set(0, 0, 0)
+    const c = B.Chest.getWorldPosition(new THREE.Vector3())
+
+    // Powering up: elbows drawn back and fists clenched low at the hips, the arms making an L.
     if (wc > 0.001) {
       for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = chest.clone().add(side(s).clone().multiplyScalar(0.42)).add(new THREE.Vector3(0, -0.35, 0)).addScaledVector(forward, -0.05)
-        const fist = chest.clone().add(side(s).clone().multiplyScalar(0.3)).add(new THREE.Vector3(0, -0.55, 0)).addScaledVector(forward, 0.18)
+        const elbow = c.clone().addScaledVector(side, 0.24).add(new THREE.Vector3(0, -0.3, 0)).addScaledVector(bf, -0.2)
+        const fist = c.clone().addScaledVector(side, 0.2).add(new THREE.Vector3(0, -0.4, 0)).addScaledVector(bf, 0.14)
         this.aim(arm, fore, elbow, wc)
         this.aim(fore, hand, fist, wc)
       }
-      const shake = Math.sin(time * 60) * 0.004 * wc
-      fig.position.set(shake, -0.06 * wc, 0)
-    } else fig.position.set(0, 0, 0)
+    }
 
     // Ki blast: the right palm thrust forward.
     const wb = this.poseWeight.blast
@@ -328,6 +514,37 @@ export class Hero {
       this.aim(B.ForeArmR, B.HandR, brow, wt)
       B.Head.rotateX(0.12 * wt)
     }
+
+    // The kamehameha, gathering: from the crouch, both hands drawn back to the rear hip, wrists
+    // together, palms cupped around the ki. The cup sits on the camera's side of the body so it shows.
+    if (wcup > 0.001) {
+      const cup = c.clone().addScaledVector(bf, -0.32).add(new THREE.Vector3(0, -0.42, 0.22))
+      for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
+        const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
+        const elbow = c.clone().addScaledVector(bf, -0.46).addScaledVector(side, 0.18).add(new THREE.Vector3(0, -0.2, 0))
+        this.aim(arm, fore, elbow, wcup)
+        this.aim(fore, hand, cup.clone().add(new THREE.Vector3(0, s * 0.04, 0)), wcup)
+      }
+      B.Spine1.rotateX(0.12 * wcup) // lean into it
+    }
+
+    // The kamehameha, firing: still crouched, both arms thrust straight out, palms together.
+    if (wth > 0.001) {
+      for (const s of [1, -1] as const) {
+        const side = br.clone().multiplyScalar(s)
+        const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
+        const elbow = c.clone().addScaledVector(bf, 0.55).addScaledVector(side, 0.1).add(new THREE.Vector3(0, -0.05, 0))
+        const palm = c.clone().addScaledVector(bf, 1.4).addScaledVector(side, 0.04).add(new THREE.Vector3(0, -0.05, 0))
+        this.aim(arm, fore, elbow, wth)
+        this.aim(fore, hand, palm, wth)
+      }
+    }
+
+    // Where the ki sits: between the palms.
+    B.HandR.updateWorldMatrix(true, false)
+    B.HandL.updateWorldMatrix(true, false)
+    this.hands.copy(B.HandR.getWorldPosition(V1)).add(B.HandL.getWorldPosition(V2)).multiplyScalar(0.5)
   }
 }
 

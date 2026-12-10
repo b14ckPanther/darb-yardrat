@@ -19,8 +19,13 @@ Hold **Q** and the world slows and goes cool. Every ki signature in reach lights
 | Ki blast | X or J | X |
 | Power up (a full charge fires a big blast) | hold C or K | B or right trigger |
 | Instant Transmission | hold Q or E, ← → to choose | Y or left trigger |
+| Kamehameha: gather in slow motion, release to fire | hold V or L | right bumper |
+| Fly (↑ ↓ to rise and dive) | F | left bumper |
+| Super Saiyan (on the ground, 80 ki) | T | select |
 
-Slide down walls and jump off them. Blast cracked stone. Stone lanterns are checkpoints.
+Slide down walls and jump off them. Press toward a ledge in the air to catch it, then ↑ to climb over (↓ lets go). Blast cracked stone. Stone lanterns are checkpoints.
+
+Flying drains ki (half as fast while transformed). Super Saiyan makes you faster, jump higher and fire gold ki, and it drains ki until you run out or press T again.
 
 ## Run it
 
