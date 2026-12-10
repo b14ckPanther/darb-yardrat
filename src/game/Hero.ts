@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clipMeta, type AnimLib } from '../character/anims'
+import type { SuperBodyData } from '../engine/assets'
 import { HERO, KI, MOVE } from '../config'
 import { sfx } from '../audio/sfx'
 import type { Actions } from '../input'
@@ -65,6 +66,7 @@ export class Hero {
     private tiles: Tiles,
     private run: { ki: number; power: number },
     private events: HeroEvents,
+    superBody?: SuperBodyData,
   ) {
     this.figure = cloneSkinned(gltf.scene)
     this.figure.traverse((o) => {
@@ -88,6 +90,131 @@ export class Hero {
       }
     }
     this.play('idle', 0)
+    if (superBody) this.buildSuperBody(superBody)
+  }
+
+  // ---------- The Super Saiyan body ----------
+
+  private superBody: THREE.SkinnedMesh | null = null
+  private avatarParts: Array<{ mesh: THREE.SkinnedMesh; kind: string; full: THREE.BufferAttribute | null; head: THREE.BufferAttribute | null }> = []
+
+  /**
+   * Fits the sculpted body onto Nour's own skeleton: posed in the idle clip's first frame (arms down,
+   * like the sculpt), scaled so the sculpt's neck meets his neck and its feet his feet, then skinned
+   * vertex by vertex to the nearest bones of the limb it belongs to. It plays every clip and pose.
+   */
+  private buildSuperBody(d: SuperBodyData) {
+    const fig = this.figure
+    this.mixer.update(0)
+    fig.updateMatrixWorld(true)
+    let avatar: THREE.SkinnedMesh | null = null
+    fig.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (!m.isSkinnedMesh) return
+      avatar ??= m
+      const kind = (m.material as THREE.Material).name.replace('avaturn_', '').replace(/_\d*_?material$/, '').replace('_material', '')
+      this.avatarParts.push({ mesh: m, kind, full: m.geometry.index, head: null })
+    })
+    if (!avatar) return
+    const skel = (avatar as THREE.SkinnedMesh).skeleton
+    const bones = skel.bones
+    const bi = (n: string) => bones.findIndex((b) => b.name === n)
+    const at = (n: string) => bones[bi(n)].getWorldPosition(new THREE.Vector3())
+
+    // Keep only the head of the skin mesh (the face), for while the sculpted body is showing.
+    const keepBones = [bi('Head'), bi('Neck')] // the face and his own neck, which joins it to the sculpted shoulders
+    for (const p of this.avatarParts) {
+      if (p.kind !== 'body' || !p.full) continue
+      const si = p.mesh.geometry.attributes.skinIndex
+      const sw = p.mesh.geometry.attributes.skinWeight
+      const dominant = (v: number) => {
+        let best = 0
+        for (let k = 1; k < 4; k++) if (sw.getComponent(v, k) > sw.getComponent(v, best)) best = k
+        return si.getComponent(v, best)
+      }
+      const kept: number[] = []
+      const full = p.full.array
+      for (let t = 0; t < full.length; t += 3) if ([0, 1, 2].every((k) => keepBones.includes(dominant(full[t + k])))) kept.push(full[t], full[t + 1], full[t + 2])
+      p.head = new THREE.BufferAttribute(new Uint32Array(kept), 1)
+    }
+
+    // Fit: the sculpt faces +x with its left at -z; Nour faces +z with his left at +x.
+    const neck = at('Neck')
+    const hips = at('Hips')
+    const k = neck.y / d.neckBase
+    const n = d.pos.length / 3
+    const pos = new Float32Array(n * 3)
+    const nor = new Float32Array(n * 3)
+    const col = new Float32Array(n * 3)
+    const c = new THREE.Color()
+    for (let i = 0; i < n; i++) {
+      const gx = d.pos[i * 3] - d.xc
+      const gy = d.pos[i * 3 + 1]
+      const gz = d.pos[i * 3 + 2] - d.zc
+      pos[i * 3] = hips.x - gz * k
+      pos[i * 3 + 1] = gy * k
+      pos[i * 3 + 2] = hips.z + gx * k
+      nor[i * 3] = -d.nor[i * 3 + 2]
+      nor[i * 3 + 1] = d.nor[i * 3 + 1]
+      nor[i * 3 + 2] = d.nor[i * 3]
+      c.setRGB(d.col[i * 4] / 255, d.col[i * 4 + 1] / 255, d.col[i * 4 + 2] / 255, THREE.SRGBColorSpace)
+      col.set([c.r, c.g, c.b], i * 3)
+    }
+
+    // Skinning: each part may only follow its own chain of bones, blended by distance to each bone.
+    type Seg = [number, THREE.Vector3, THREE.Vector3]
+    const seg = (from: string, to: string | THREE.Vector3): Seg => [bi(from), at(from), typeof to === 'string' ? at(to) : to]
+    const tip = (from: string, parent: string, len: number) => at(from).add(at(from).sub(at(parent)).normalize().multiplyScalar(len))
+    const torso: Seg[] = [seg('Hips', 'Spine'), seg('Spine', 'Spine1'), seg('Spine1', 'Chest'), seg('Chest', 'Neck'), seg('Neck', 'Head')]
+    const arm = (s: 'L' | 'R'): Seg[] => [seg('Chest', 'Neck'), seg(`Arm${s}`, `ForeArm${s}`), seg(`ForeArm${s}`, `Hand${s}`), seg(`Hand${s}`, tip(`Hand${s}`, `ForeArm${s}`, 0.18))]
+    const leg = (s: 'L' | 'R', toe: string): Seg[] => [seg('Hips', 'Spine'), seg(`Thigh${s}`, `Shin${s}`), seg(`Shin${s}`, `Foot${s}`), seg(`Foot${s}`, toe)]
+    const chains = [torso, arm('L'), arm('R'), leg('L', 'LeftToeBase'), leg('R', 'RightToeBase')]
+    const skinIndex = new Uint16Array(n * 4)
+    const skinWeight = new Float32Array(n * 4)
+    const p = new THREE.Vector3()
+    const line = new THREE.Line3()
+    const closest = new THREE.Vector3()
+    for (let i = 0; i < n; i++) {
+      p.fromArray(pos, i * 3)
+      const ranked = chains[d.col[i * 4 + 3]]
+        .map(([b, a, e]) => {
+          line.set(a, e)
+          line.closestPointToPoint(p, true, closest)
+          return [b, 1 / (Math.pow(closest.distanceTo(p), 4) + 1e-7)] as const
+        })
+        .sort((x, y) => y[1] - x[1])
+      const [b0, w0] = ranked[0]
+      const [b1, w1] = ranked[1] ?? ranked[0]
+      skinIndex.set([b0, b1, 0, 0], i * 4)
+      skinWeight.set([w0 / (w0 + w1), w1 / (w0 + w1), 0, 0], i * 4)
+    }
+
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
+    geo.setIndex(new THREE.BufferAttribute(d.idx, 1))
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0 }))
+    mesh.castShadow = mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    fig.add(mesh)
+    fig.updateMatrixWorld(true)
+    const inverses = bones.map((b) => b.matrixWorld.clone().invert())
+    mesh.bind(new THREE.Skeleton(bones, inverses), mesh.matrixWorld.clone())
+    mesh.visible = false
+    this.superBody = mesh
+  }
+
+  /** Shows the sculpted Super Saiyan body under Nour's own face, or puts his own body back. */
+  setSuperForm(on: boolean) {
+    if (!this.superBody) return
+    this.superBody.visible = on
+    for (const p of this.avatarParts) {
+      if (p.kind === 'body') p.mesh.geometry.setIndex(on ? p.head : p.full)
+      else p.mesh.visible = !on // the cap, the clothes and the shoes
+    }
   }
 
   private play(name: string, fade = 0.15, timeScale = 1, from = 0) {
@@ -121,8 +248,9 @@ export class Hero {
   attachToHead(obj: THREE.Object3D) {
     const head = this.bones.Head
     this.figure.updateWorldMatrix(true, true)
-    // The head bone sits at the base of the skull; the crown is about 16 cm above it on this avatar.
-    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.16, 0))
+    // The head bone sits at the base of the skull; the hairline is about 9 cm above it, 3 cm back.
+    const crown = head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.09, 0))
+      .add(new THREE.Vector3(0, 0, -0.03).applyQuaternion(this.figure.getWorldQuaternion(new THREE.Quaternion())))
     obj.position.copy(crown)
     obj.quaternion.copy(this.figure.getWorldQuaternion(new THREE.Quaternion()))
     obj.updateMatrixWorld(true)
@@ -446,6 +574,40 @@ export class Hero {
     bone.quaternion.copy(parentWorld.invert().multiply(world))
   }
 
+  /**
+   * Places a two-bone limb (thigh-shin-foot, arm-forearm-hand) so its end reaches `target`, keeping the
+   * bone lengths, with the middle joint bending toward `bend`. Blended by weight.
+   */
+  private twoBone(upper: THREE.Object3D, mid: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3, bend: THREE.Vector3, w: number) {
+    if (w < 0.001) return
+    upper.updateWorldMatrix(true, true)
+    const a = upper.getWorldPosition(new THREE.Vector3())
+    const l1 = mid.getWorldPosition(new THREE.Vector3()).distanceTo(a)
+    const l2 = end.getWorldPosition(new THREE.Vector3()).distanceTo(mid.getWorldPosition(new THREE.Vector3()))
+    const to = target.clone().sub(a)
+    const d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3)
+    const dir = to.normalize()
+    const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+    const h = Math.sqrt(Math.max(0, l1 * l1 - x * x))
+    const pole = bend.clone().addScaledVector(dir, -bend.dot(dir))
+    if (pole.lengthSq() < 1e-6) pole.set(0, 0, 1)
+    pole.normalize()
+    const joint = a.clone().addScaledVector(dir, x).addScaledVector(pole, h)
+    const reach = a.clone().addScaledVector(dir, d)
+    this.aim(upper, mid, joint, w)
+    this.aim(mid, end, reach, w)
+  }
+
+  /** Turns a bone about a world-space axis, keeping its parent where it is. */
+  private rotateWorld(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
+    if (Math.abs(angle) < 1e-4) return
+    bone.updateWorldMatrix(true, false)
+    const world = bone.getWorldQuaternion(new THREE.Quaternion())
+    world.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle))
+    const parent = bone.parent!.getWorldQuaternion(new THREE.Quaternion())
+    bone.quaternion.copy(parent.invert().multiply(world))
+  }
+
   private applyPoses(time: number) {
     const B = this.bones
     const f = this.facing
@@ -465,24 +627,39 @@ export class Hero {
     const q = new THREE.Quaternion()
     const bf = new THREE.Vector3()
     const br = new THREE.Vector3()
+    // The kamehameha (gathering and firing) takes a wide lunge instead of the crouch, after the
+    // reference sculpt: front knee bent over the front foot, back leg stretched long behind.
+    const wl = Math.max(wcup, wth)
     if (wcr > 0.001) {
       const shake = Math.sin(time * 60) * 0.006 * Math.max(wc, wcup)
       const feet = { R: B.FootR.getWorldPosition(new THREE.Vector3()), L: B.FootL.getWorldPosition(new THREE.Vector3()) }
-      fig.position.set(shake, -0.22 * wcr, 0)
+      fig.position.set(shake, -0.22 * wc - 0.3 * wl, 0)
       fig.updateWorldMatrix(true, true)
       fig.getWorldQuaternion(q)
       bf.set(0, 0, 1).applyQuaternion(q) // the body's forward
       br.set(-1, 0, 0).applyQuaternion(q) // the body's right
+      const ground = this.body.y + 0.09
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [thigh, shin, foot] = s > 0 ? [B.ThighR, B.ShinR, B.FootR] : [B.ThighL, B.ShinL, B.FootL]
-        const hip = thigh.getWorldPosition(new THREE.Vector3())
-        const ankle = s > 0 ? feet.R : feet.L
-        const knee = hip.clone().lerp(ankle, 0.5).addScaledVector(bf, 0.26).addScaledVector(side, 0.06)
-        this.aim(thigh, shin, knee, wcr)
-        this.aim(shin, foot, ankle, wcr)
+        // the leg nearer the camera steps back, so the long back leg reads in profile
+        const nearCam = side.z > 0
+        const lunge = new THREE.Vector3(this.body.x, ground, 0)
+          .addScaledVector(bf, nearCam ? -0.62 : 0.5)
+          .addScaledVector(side, 0.14)
+        const planted = s > 0 ? feet.R : feet.L
+        const ankle = planted.clone().lerp(lunge, wl / Math.max(wcr, 1e-3))
+        this.twoBone(thigh, shin, foot, ankle, bf, wcr)
       }
     } else fig.position.set(0, 0, 0)
+
+    // Torso for the kamehameha: leaning into the lunge, twisted back toward the gathered hands.
+    if (wl > 0.001) {
+      const up = new THREE.Vector3(0, 1, 0)
+      this.rotateWorld(B.Spine1, up.clone().cross(bf).normalize(), 0.32 * wl - 0.12 * wth)
+      this.rotateWorld(B.Chest, up, -0.5 * this.facing * wcup)
+      this.rotateWorld(B.Head, up, 0.45 * this.facing * wcup) // eyes stay on the target
+    }
     const c = B.Chest.getWorldPosition(new THREE.Vector3())
 
     // Powering up: elbows drawn back and fists clenched low at the hips, the arms making an L.
@@ -515,29 +692,32 @@ export class Hero {
       B.Head.rotateX(0.12 * wt)
     }
 
-    // The kamehameha, gathering: from the crouch, both hands drawn back to the rear hip, wrists
-    // together, palms cupped around the ki. The cup sits on the camera's side of the body so it shows.
+    // The kamehameha, gathering: both hands at the rear hip, one above the other, palms facing, holding
+    // the ki between them; elbows bent back and out. On the camera's side of the body so it shows.
     if (wcup > 0.001) {
-      const cup = c.clone().addScaledVector(bf, -0.32).add(new THREE.Vector3(0, -0.42, 0.22))
+      fig.updateWorldMatrix(true, true)
+      const ch = B.Chest.getWorldPosition(new THREE.Vector3())
+      const centre = ch.clone().addScaledVector(bf, -0.36).add(new THREE.Vector3(0, -0.32, 0.2))
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = c.clone().addScaledVector(bf, -0.46).addScaledVector(side, 0.18).add(new THREE.Vector3(0, -0.2, 0))
-        this.aim(arm, fore, elbow, wcup)
-        this.aim(fore, hand, cup.clone().add(new THREE.Vector3(0, s * 0.04, 0)), wcup)
+        const near = side.z > 0
+        // the far hand cups from above, the near hand from below
+        const palm = centre.clone().add(new THREE.Vector3(0, near ? -0.13 : 0.13, 0))
+        const pole = ch.clone().addScaledVector(bf, -0.8).addScaledVector(side, 0.4).add(new THREE.Vector3(0, near ? -0.2 : 0.3, 0))
+        this.twoBone(arm, fore, hand, palm, pole.sub(arm.getWorldPosition(new THREE.Vector3())).normalize(), wcup)
       }
-      B.Spine1.rotateX(0.12 * wcup) // lean into it
     }
 
-    // The kamehameha, firing: still crouched, both arms thrust straight out, palms together.
+    // The kamehameha, firing: from the lunge, both arms thrust straight out, palms together.
     if (wth > 0.001) {
+      fig.updateWorldMatrix(true, true)
+      const ch = B.Chest.getWorldPosition(new THREE.Vector3())
       for (const s of [1, -1] as const) {
         const side = br.clone().multiplyScalar(s)
         const [arm, fore, hand] = s > 0 ? [B.ArmR, B.ForeArmR, B.HandR] : [B.ArmL, B.ForeArmL, B.HandL]
-        const elbow = c.clone().addScaledVector(bf, 0.55).addScaledVector(side, 0.1).add(new THREE.Vector3(0, -0.05, 0))
-        const palm = c.clone().addScaledVector(bf, 1.4).addScaledVector(side, 0.04).add(new THREE.Vector3(0, -0.05, 0))
-        this.aim(arm, fore, elbow, wth)
-        this.aim(fore, hand, palm, wth)
+        const palm = ch.clone().addScaledVector(bf, 1.5).addScaledVector(side, 0.05).add(new THREE.Vector3(0, -0.08, 0))
+        this.twoBone(arm, fore, hand, palm, new THREE.Vector3(0, -1, 0).addScaledVector(side, 0.5).normalize(), wth)
       }
     }
 
