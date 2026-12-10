@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { sfx } from '../audio/sfx'
+import { KAME_BLAST_TIME, KAME_CHARGE_TIME, sfx } from '../audio/sfx'
 import { COL, KI } from '../config'
 import type { Assets } from '../engine/assets'
 import { Renderer } from '../engine/renderer'
@@ -56,7 +56,9 @@ type Wave = {
   power: number
   ball: THREE.Group
   light: THREE.PointLight
-  stopHum: (() => void) | null
+  stopHum: ((fade?: number) => void) | null
+  stopBlast: ((fade?: number) => void) | null
+  hold: number // how long the beam burns, matched to the blast sound
   beam: THREE.Group | null
   dir: 1 | -1
   y: number
@@ -94,6 +96,8 @@ export class Game {
   private lookAhead = 0
   /** Camera distance; a dev hook can bring it in for close-ups. */
   camDist = CAM_DIST
+  /** Dev: raises the camera's aim, for close-ups of the head. */
+  camLift = 0
   private shake = 0
   private hitstop = 0
   private slowmo = 1
@@ -127,7 +131,7 @@ export class Game {
   private superMode = false
   private transforming = 0 // seconds left in the transformation
   private stopTransformHum: (() => void) | null = null
-  private hair = buildSuperHair()
+  private hair!: THREE.Group
   private auraLight = new THREE.PointLight(COL.goldLight, 0, 7, 1.6)
   private auraGlow = glow(COL.gold, 3.4, 0)
   private sparks = new THREE.LineSegments(
@@ -241,12 +245,13 @@ export class Game {
         if (hard) this.shake = Math.max(this.shake, 0.25)
       },
       jump: (x, y) => this.dust(x, y, 8),
-    })
+    }, this.assets.ssjBody)
     const p = L.player
     this.checkpoint.set(p.x + 0.5, -p.y - 1, 0)
     this.hero.place(this.checkpoint.x, this.checkpoint.y)
     this.hero.frozen = true
     this.scene.add(this.hero.root)
+    this.hair = buildSuperHair(this.assets.ssjHair)
     this.hero.attachToHead(this.hair)
     this.hair.visible = false
     this.sparks.frustumCulled = false
@@ -347,7 +352,7 @@ export class Game {
     this.lookAhead += (this.hero.facing * 2.6 * (this.camDist / CAM_DIST) - this.lookAhead) * Math.min(1, dt * 1.6)
     const L = this.level
     const tx = THREE.MathUtils.clamp(b.x + this.lookAhead, 9, L.w - 9)
-    const ty = THREE.MathUtils.clamp(b.y + 1.6 * (this.camDist / CAM_DIST) + (this.camDist < 6 ? 0.9 : 0), -L.h + 5.2, 1)
+    const ty = THREE.MathUtils.clamp(b.y + 1.6 * (this.camDist / CAM_DIST) + (this.camDist < 6 ? 0.9 : 0) + this.camLift, -L.h + 5.2, 1 + this.camLift)
     // Follow tightly when falling, so you always see where you'll land.
     const ky = b.vy < -8 ? 6 : 3.2
     this.camLook.x += (tx - this.camLook.x) * Math.min(1, dt * 4)
@@ -820,6 +825,7 @@ export class Game {
     sfx.waveImpact()
     sfx.charged()
     this.hair.visible = true
+    h.setSuperForm(true)
     this.hair.scale.setScalar(0.2)
     const pop = () => {
       this.hair.scale.multiplyScalar(1.25)
@@ -842,6 +848,7 @@ export class Game {
     h.speedBoost = 1
     h.jumpBoost = 1
     this.hair.visible = false
+    h.setSuperForm(false)
     this.particles.burst({ x: b.x, y: b.y + 1.6, count: 60, color: [COL.goldLight, COL.gold], speed: [1, 4], life: [0.4, 0.9], size: [0.06, 0.14] })
     sfx.wispPop()
   }
@@ -851,10 +858,10 @@ export class Game {
     const b = this.hero.body
     const on = this.superMode ? 1 : this.transforming > 0 ? 1 - this.transforming / TRANSFORM_TIME : 0
     const t = this.clock
-    this.auraLight.intensity += (on * (9 + Math.sin(t * 25) * 1.5) - this.auraLight.intensity) * Math.min(1, dt * 8)
-    this.auraLight.position.set(b.x, b.y + 1.1, 0.8)
-    this.auraGlow.position.set(b.x, b.y + 1, 0.05)
-    this.auraGlow.material.opacity += (on * (0.45 + Math.sin(t * 18) * 0.08) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
+    this.auraLight.intensity += (on * (2.5 + Math.sin(t * 25) * 0.6) - this.auraLight.intensity) * Math.min(1, dt * 8)
+    this.auraLight.position.set(b.x, b.y + 0.7, 0.9) // low, so it lights the body, not the hair
+    this.auraGlow.position.set(b.x, b.y + 0.85, -0.3)
+    this.auraGlow.material.opacity += (on * (0.28 + Math.sin(t * 18) * 0.06) - this.auraGlow.material.opacity) * Math.min(1, dt * 8)
     this.auraGlow.scale.set(2.6 + Math.sin(t * 9) * 0.15, 3.8 + Math.sin(t * 11) * 0.2, 1)
     if (on > 0.05) {
       const n = Math.round(1 + on * 4)
@@ -900,13 +907,14 @@ export class Game {
       const light = new THREE.PointLight(COL.ki, 0, 10, 1.5)
       this.scene.add(ball, light)
       h.special = 'cup'
-      w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.waveCharge(), beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
+      w = this.wave = { phase: 'charge', t: 0, power: 0, ball, light, stopHum: sfx.kameCharge(), stopBlast: null, hold: 0, beam: null, dir: h.facing, y: 0, len: 0, maxLen: 0, hitsWall: false, cracks: [], impacted: false }
     }
     w.t += dt
     const t = this.clock
 
     if (w.phase === 'charge') {
-      w.power = Math.min(1, w.t / 1.8)
+      // Charge builds with the chant: a full charge takes the whole recording.
+      w.power = Math.min(1, w.t / KAME_CHARGE_TIME)
       w.ball.position.copy(h.hands)
       w.ball.scale.setScalar((0.35 + w.power * 1.25) * (1 + Math.sin(t * 40) * 0.06))
       w.light.position.copy(h.hands)
@@ -920,17 +928,15 @@ export class Game {
         const dy = Math.sin(ang)
         this.particles.burst({ x: h.hands.x + dx * r, y: h.hands.y + dy * r, z: h.hands.z, count: 1, color: [COL.ki, 0xffffff, 0xbff6ff], speed: [r * 2.4, r * 2.6], dir: [-dx, -dy, 0], spread: 0.03, drag: 0, life: [0.36, 0.4], size: [0.05, 0.11] })
       }
-      if (!a.beam) {
-        if (w.power < 0.2) this.endWave()
-        else this.fireWave(w)
-      }
+      // Released at any moment, it fires: the chant cuts off and the blast takes over.
+      if (!a.beam) this.fireWave(w)
       return
     }
 
     // ---- firing ----
     const GROW = 0.22
-    const HOLD = 0.6 + w.power * 1
     const FADE = 0.35
+    const HOLD = w.hold - GROW - FADE
     const grow = Math.min(1, w.t / GROW)
     const fade = w.t > GROW + HOLD ? Math.max(0, 1 - (w.t - GROW - HOLD) / FADE) : 1
     w.len = w.maxLen * (1 - Math.pow(1 - grow, 3))
@@ -991,11 +997,15 @@ export class Game {
     const b = h.body
     w.phase = 'fire'
     w.t = 0
-    w.stopHum?.()
+    w.stopHum?.(0.05)
     w.stopHum = null
     h.special = 'thrust'
     this.run.ki -= KI.waveCost
-    sfx.waveFire(w.power)
+    // A released-early beam still blasts, just thinner and shorter; a full charge burns for the whole
+    // recorded blast. Even a tap gets a proper beam.
+    w.power = Math.max(0.25, w.power)
+    w.hold = KAME_BLAST_TIME * (0.45 + 0.55 * w.power)
+    w.stopBlast = sfx.kameBlast(w.power)
     w.dir = h.facing
     w.y = b.y + 1.12 // chest height in the crouch
     // Trace the path: through cracked stone (it breaks as the beam reaches it), to the first solid wall.
@@ -1029,6 +1039,8 @@ export class Game {
     const w = this.wave
     if (!w) return
     w.stopHum?.()
+    // a beam cut shorter than the recording fades its sound out with it
+    if (w.stopBlast && w.hold < KAME_BLAST_TIME - 0.1) w.stopBlast(0.3)
     this.scene.remove(w.ball, w.light)
     if (w.beam) this.scene.remove(w.beam)
     this.hero.special = 'none'
