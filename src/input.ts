@@ -1,5 +1,5 @@
 // Turns keyboard and gamepad into actions, so the game never asks about keys.
-// Keyboard: ← → or A D run · SPACE / ↑ / W jump · X or J ki blast · hold SHIFT power up
+// Keyboard: ← → or A D run · SPACE / ↑ / W jump · R ki blast · hold SHIFT power up
 //           · hold Q Instant Transmission (← → choose a target, release to teleport)
 //           · hold E to gather the beam, release to fire it · F fly (↑ ↓ to rise and dive) · T transform
 // Gamepad:  stick or d-pad · A jump · X blast · B or right trigger power up · Y or left trigger transmission · right bumper beam · left bumper fly · select transform
@@ -27,7 +27,7 @@ const KEYS = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
   jump: ['Space', 'ArrowUp', 'KeyW'],
-  fire: ['KeyX', 'KeyJ'],
+  fire: ['KeyR'],
   charge: ['ShiftLeft', 'ShiftRight'],
   transmit: ['KeyQ'],
   beam: ['KeyE'],

@@ -16,7 +16,7 @@ Hold **Q** and the world slows and goes cool. Every ki signature in reach lights
 |---|---|---|
 | Run | ← → or A D | stick or d-pad |
 | Jump (hold for higher) | SPACE, ↑ or W | A |
-| Ki blast | X or J | X |
+| Ki blast | R | X |
 | Power up (a full charge fires a big blast) | hold Shift | B or right trigger |
 | Instant Transmission | hold Q, ← → to choose | Y or left trigger |
 | Kamehameha: gather in slow motion, release to fire | hold E | right bumper |
