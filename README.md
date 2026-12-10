@@ -1,54 +1,127 @@
 # Darb Yardrat
 
-A side-scrolling adventure through the Darb world, in real 3D. It plays like the 2000s platformers I grew up with (big levels, secret rooms, treasure everywhere), and I'm the hero: my own avatar and my own motion-captured animations from Nour's World.
+A side-scrolling 3D adventure through the Darb world, played as my own avatar with my own motion-captured animations.
 
-The fog has taken the Darb world. You cross each region, find its gold Path Seal, and relight it.
+![Running through the first region at dusk](docs/readme/springs.webp)
 
-**Region 1: The Springs** is playable: a dusk meadow, a gorge you can only cross with Instant Transmission, a cracked pillar, a waterfall cave, a wall-jump shaft, the plank crossing over the thorn valley, and the shrine. Four secrets are hidden along the way; the scouter beeps when you're close.
+## What it is
 
-## Instant Transmission
+It plays like the big-level platformers I grew up with: secret rooms, treasure along the way and a long route to a
+goal. A fog has taken the Darb world. You cross each region, find its gold Path Seal and relight it, and the fog drains
+out of the sky as you do. The hero is my own avatar. The gameplay runs on a flat 1 m grid, and everything you see is
+real 3D built on top of it. Region 1, The Springs, is playable: a dusk meadow, a gorge you can only cross by
+teleporting, a cracked pillar, a waterfall cave, a wall-jump shaft, a plank crossing over a thorn valley and a shrine,
+with four hidden secrets along the way.
 
-Hold **Q** and the world slows and goes cool. Every ki signature in reach lights up: ki crystals, and the lanterns you've already lit. Pick one with ← → and release Q to vanish and reappear there. It costs ki, so power up with **Shift** when you run low. Some places, like the sealed vault, have no other way in.
+![Charging the beam](docs/readme/charge.webp)
 
 ## Controls
 
 | | Keyboard | Gamepad |
-|---|---|---|
-| Run | ← → or A D | stick or d-pad |
-| Jump (hold for higher) | SPACE, ↑ or W | A |
-| Ki blast | R | X |
+| --- | --- | --- |
+| Run | Arrow keys or A D | stick or d-pad |
+| Jump (hold for higher) | Space, Up or W | A |
+| Energy blast | R | X |
 | Power up (a full charge fires a big blast) | hold Shift | B or right trigger |
-| Instant Transmission | hold Q, ← → to choose | Y or left trigger |
-| Kamehameha: gather in slow motion, release to fire | hold E | right bumper |
-| Fly (↑ ↓ to rise and dive) | F | left bumper |
-| Super Saiyan (on the ground, 80 ki) | T | select |
+| Teleport to a signature | hold Q, Left and Right to choose, release | Y or left trigger |
+| Charged beam, gathered in slow motion | hold E | right bumper |
+| Fly | F | left bumper |
+| Powered-up form (on the ground, 80 energy) | T | select |
+| Mute, skip track | M, N | |
 
-Slide down walls and jump off them. Press toward a ledge in the air to catch it, then ↑ to climb over (↓ lets go). Blast cracked stone. Stone lanterns are checkpoints.
+Slide down walls and jump off them. Press toward a ledge in the air to catch it, then Up to climb over. Blast cracked
+stone. Stone lanterns are checkpoints.
 
-Flying drains ki (half as fast while transformed). Super Saiyan makes you faster, jump higher and fire gold ki, and it drains ki until you run out or press T again.
+## Highlights for engineers
 
-## Music
+- **Tuned platformer feel.** Separate fall and apex gravity scales, variable jump height by releasing early, coyote
+  time, jump buffering, wall slide, wall jump with a short steering lock, and ledge catching. Every number sits in
+  `src/config.ts`, and the hero's collision box is deliberately narrower than the body.
+- **Grid collision, 3D look.** `src/game/tiles.ts` moves a box one axis at a time through the level grid, with
+  one-way planks. `src/level/builder.ts` lays levels out with readable calls (ground, plank, arch of coins, crystal)
+  instead of a hand-typed grid.
+- **Terrain traced from the grid.** `src/world/terrain.ts` follows the outline of each solid region, rounds its corners,
+  roughens walls and ceilings, and extrudes it into a mesh with a cut-away front, so caves and sealed rooms read as
+  hollows. Walking surfaces stay flat, so what you see lines up with where you stand.
+- **Motion capture retargeting.** `src/character/anim-codec.ts` holds the bone map, the retarget maths and a compact
+  binary format shared by the build script and the game. Clips are fitted to the avatar's leg length at load time, and
+  the hips are pinned over the feet for the side-on view. Poses the clips lack are aimed bone by bone on top.
+- **A custom body from a licensed sculpt.** `tools/cut-body.mjs` and `tools/cut-hair.mjs` cut a CC BY model into compact
+  binary geometry, which `src/game/Hero.ts` skins to the avatar's own skeleton at runtime under my own face.
+- **No stalls on first use.** Shaders for effects that appear later (the transformed body, beam, blasts) are compiled
+  before play by rendering one real frame through the post-processing chain. Lights are never added or removed during
+  play, since that recompiles every material.
+- **One look, one number.** `src/world/atmosphere.ts` drives sky, fog, sun and stars from a single value, 0 at
+  fog-bound dusk to 1 once the region is relit. `src/engine/renderer.ts` adds a colour grade and vignette, and a
+  cool, dimmed focus while choosing a teleport target.
+- **One particle pool.** Fireflies, dust, debris, trails, aura flames and sparkles share a single CPU-updated pool that
+  is drawn in one call.
+- **Compressed assets.** Models load with meshopt geometry and KTX2 textures (`src/engine/assets.ts`), with a loading
+  bar weighted per file.
+- **Audio.** Effects are synthesized with the Web Audio API and mixed with a few recorded clips. A music player
+  shuffles and crossfades local tracks and ducks under big moments (`src/audio/`).
 
-Put audio files in `src/assets/music/` and reload: they play shuffled, crossfading between tracks, and the music ducks under Instant Transmission, transforming and the kamehameha. **M** mutes, **N** skips. The folder is git-ignored, so the tracks stay on your machine.
+![The charged beam firing](docs/readme/beam.webp)
 
-## Run it
+## Stack
+
+| Area | Tools |
+| --- | --- |
+| Language and build | TypeScript, Vite |
+| 3D | three.js (custom shaders, post-processing, GLTF with meshopt and KTX2) |
+| Audio | Web Audio API |
+| Asset tooling | Node scripts for mesh cutting and animation baking |
+| Tooling | pnpm |
+
+## Run it locally
 
 ```bash
 pnpm install
-pnpm dev        # http://localhost:5173
-pnpm build      # typecheck and production build into dist/
+pnpm dev          # http://localhost:5173
+pnpm build        # type-check, then production build into dist/
+pnpm preview      # serve the production build
+pnpm typecheck    # tsc only
 ```
 
-## How it's built
+Background music is optional. Put audio files in `src/assets/music/` and reload; that folder is git-ignored. There is no
+automated test suite yet.
 
-- TypeScript, three.js r186 and Vite, the same stack as Nour's World.
-- The gameplay runs on a 1 m grid (`src/level/springs.ts`), so collisions are exact and predictable. Everything you see is built on top of it in 3D: each solid region's outline is traced, rounded and extruded into terrain with a cut-away front, shaded in the shader (grass, layered soil, mossy rock).
-- The hero is my Avaturn avatar (`public/models/owner.glb`) playing the Mixamo clips baked for Nour's World (`visitor-anims.bin`), fitted to my leg length. Poses the clips don't have (powering up, the palm thrust, two fingers to the forehead) are aimed bone by bone on top.
-- Trees, rocks, bushes and the mountain ring are the island's own models. Dusk fog hides the mountains until the region is relit.
-- Sounds are synthesised with the Web Audio API; there are no audio files.
+## Project structure
+
+```text
+src/
+  game/       Game loop, Hero, grid collision
+  level/      level builder and Region 1 (springs.ts)
+  world/      terrain, scenery, props, atmosphere, particles
+  character/  animation decoding and fitting
+  engine/     renderer, post-processing, asset loading
+  audio/      synthesized effects, clips, music player
+  ui/         HUD
+  config.ts   movement, energy and colour constants
+tools/        mesh-cutting scripts for the transformed body and hair
+public/       models, animation data, audio clips, texture transcoder
+```
+
+## Status
+
+In build. Region 1 is playable from the start meadow to the shrine. More regions are planned. The recorded sound clips
+in `public/audio/` and one model need their sources and licences documented before the repository is made public.
 
 ## Credits
 
-- **Super Saiyan body and hair:** cut from [Super saiyan goku](https://sketchfab.com/3d-models/super-saiyan-goku-66dcc9d608ac4ea3a06452429890181b) by [billal5745](https://sketchfab.com/billal5745), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). The body below the neck and the hair are cut out, simplified, painted and skinned to my own skeleton (`tools/cut-body.mjs`, `tools/cut-hair.mjs`); my own face stays.
-- **Kamehameha pose:** modelled after [Kamehahame Pose](https://sketchfab.com/3d-models/kamehahame-pose-e783973e085143fa8857f814e467a9e4) by [TheCopyArtist](https://sketchfab.com/TheCopyArtist), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Used as a reference only; the model isn't included.
-- **Dragon balls:** `public/models/dragonballs.glb`, a Sketchfab model; its author and license still need to be added here.
+- **Transformed body and hair:** cut from a [Sketchfab sculpt](https://sketchfab.com/3d-models/super-saiyan-goku-66dcc9d608ac4ea3a06452429890181b)
+  by [billal5745](https://sketchfab.com/billal5745), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). The body
+  below the neck and the hair are cut out, simplified, painted and skinned to my own skeleton; my own face stays.
+- **Beam pose:** modelled after a [Sketchfab pose model](https://sketchfab.com/3d-models/kamehahame-pose-e783973e085143fa8857f814e467a9e4)
+  by [TheCopyArtist](https://sketchfab.com/TheCopyArtist), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Used
+  as a reference only; the model is not included.
+- **Orb collectibles:** the seven collectible orbs are a Sketchfab model in `public/models/`. Its author and licence still need to be added.
+- **Motion capture:** clips from Mixamo, retargeted onto my avatar. The avatar was made with Avaturn.
+- **Trees, rocks, plants and mountains:** models from my own world project.
+- **Fonts:** Geist Sans, Geist Mono and Zen Old Mincho through Fontsource.
+
+## Contact
+
+Nour Alden Mousa, junior developer open to junior roles.
+
+[nouraldenmousa.is@gmail.com](mailto:nouraldenmousa.is@gmail.com) · [GitHub](https://github.com/b14ckPanther) · [LinkedIn](https://www.linkedin.com/in/nouraldenmousa/) · [Portfolio](https://zangeel.dev)
