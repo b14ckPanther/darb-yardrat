@@ -8,7 +8,7 @@ The fog has taken the Darb world. You cross each region, find its gold Path Seal
 
 ## Instant Transmission
 
-Hold **Q** and the world slows and goes cool. Every ki signature in reach lights up: ki crystals, and the lanterns you've already lit. Pick one with ← → and release Q to vanish and reappear there. It costs ki, so power up with **C** when you run low. Some places, like the sealed vault, have no other way in.
+Hold **Q** and the world slows and goes cool. Every ki signature in reach lights up: ki crystals, and the lanterns you've already lit. Pick one with ← → and release Q to vanish and reappear there. It costs ki, so power up with **Shift** when you run low. Some places, like the sealed vault, have no other way in.
 
 ## Controls
 
@@ -17,9 +17,9 @@ Hold **Q** and the world slows and goes cool. Every ki signature in reach lights
 | Run | ← → or A D | stick or d-pad |
 | Jump (hold for higher) | SPACE, ↑ or W | A |
 | Ki blast | X or J | X |
-| Power up (a full charge fires a big blast) | hold C or K | B or right trigger |
-| Instant Transmission | hold Q or E, ← → to choose | Y or left trigger |
-| Kamehameha: gather in slow motion, release to fire | hold V or L | right bumper |
+| Power up (a full charge fires a big blast) | hold Shift | B or right trigger |
+| Instant Transmission | hold Q, ← → to choose | Y or left trigger |
+| Kamehameha: gather in slow motion, release to fire | hold E | right bumper |
 | Fly (↑ ↓ to rise and dive) | F | left bumper |
 | Super Saiyan (on the ground, 80 ki) | T | select |
 

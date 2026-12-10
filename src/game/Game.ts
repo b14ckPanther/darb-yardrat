@@ -132,7 +132,7 @@ export class Game {
   private wave: Wave | null = null
   private superMode = false
   private transforming = 0 // seconds left in the transformation
-  private stopTransformHum: (() => void) | null = null
+  private stopAura: ((fade?: number) => void) | null = null
   private hair!: THREE.Group
   private auraLight = new THREE.PointLight(COL.goldLight, 0, 7, 1.6)
   private auraGlow = glow(COL.gold, 3.4, 0)
@@ -692,7 +692,7 @@ export class Game {
         this.targets.length === 0
           ? 'no ki signature in reach'
           : this.run.ki < KI.transmissionCost
-            ? 'not enough ki · hold C to power up'
+            ? 'not enough ki · hold Shift to power up'
             : '← → choose a ki signature · release to teleport'
       this.hud.transmit(true, this.targets.map((t) => this.toScreen(t.pos)), this.selected, hint)
     }
@@ -761,7 +761,7 @@ export class Game {
     if (a.superPressed && !this.wave && this.transforming <= 0) {
       if (this.superMode) this.revert()
       else if (!h.body.grounded || h.flying) this.hud.toast('Plant your feet', 'Transform on the ground')
-      else if (this.run.ki < KI.superCost) this.hud.toast('Not enough ki', `Transforming takes ${KI.superCost} · hold C to power up`)
+      else if (this.run.ki < KI.superCost) this.hud.toast('Not enough ki', `Transforming takes ${KI.superCost} · hold Shift to power up`)
       else this.beginTransform()
     }
     if (this.transforming > 0) this.updateTransform(dt)
@@ -779,7 +779,7 @@ export class Game {
     const h = this.hero
     if (on === h.flying) return
     if (on && this.run.ki < 10) {
-      this.hud.toast('Not enough ki', 'Hold C to power up')
+      this.hud.toast('Not enough ki', 'Hold Shift to power up')
       return
     }
     h.flying = on
@@ -795,7 +795,8 @@ export class Game {
   private beginTransform() {
     this.transforming = TRANSFORM_TIME
     this.hero.special = 'power'
-    this.stopTransformHum = sfx.waveCharge()
+    this.stopAura?.()
+    this.stopAura = sfx.ssjAura() // starts with the transformation and keeps going while transformed
   }
 
   private updateTransform(dt: number) {
@@ -826,8 +827,6 @@ export class Game {
     h.speedBoost = 1.3
     h.jumpBoost = 1.12
     this.run.ki -= KI.superCost * 0.4
-    this.stopTransformHum?.()
-    this.stopTransformHum = null
     sfx.waveImpact()
     sfx.charged()
     this.hair.visible = true
@@ -855,6 +854,8 @@ export class Game {
     h.jumpBoost = 1
     this.hair.visible = false
     h.setSuperForm(false)
+    this.stopAura?.(0.6)
+    this.stopAura = null
     this.particles.burst({ x: b.x, y: b.y + 1.6, count: 60, color: [COL.goldLight, COL.gold], speed: [1, 4], life: [0.4, 0.9], size: [0.06, 0.14] })
     sfx.wispPop()
   }
@@ -906,7 +907,7 @@ export class Game {
     if (!w) {
       if (!a.beam || !(b.grounded || h.flying) || this.transforming > 0) return
       if (this.run.ki < KI.waveCost) {
-        if (a.beamPressed) this.hud.toast('Not enough ki', `The beam takes ${KI.waveCost} · hold C to power up`)
+        if (a.beamPressed) this.hud.toast('Not enough ki', `The beam takes ${KI.waveCost} · hold Shift to power up`)
         return
       }
       const ball = buildKiBall()

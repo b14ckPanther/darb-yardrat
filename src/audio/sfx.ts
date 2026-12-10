@@ -59,7 +59,7 @@ const clips = new Map<string, AudioBuffer>()
 export async function loadClips(base: string) {
   const { ctx } = audio()
   await Promise.all(
-    ['kame-charge', 'kame-blast'].map(async (name) => {
+    ['kame-charge', 'kame-blast', 'instant-transmission', 'ki-blast', 'jump', 'land', 'ssj-aura'].map(async (name) => {
       const res = await fetch(`${base}audio/${name}.m4a`)
       if (res.ok) clips.set(name, await ctx.decodeAudioData(await res.arrayBuffer()))
     }),
@@ -96,7 +96,11 @@ export const KAME_CHARGE_TIME = 6.28
 /** The recorded blast's length (seconds). */
 export const KAME_BLAST_TIME = 4.76
 
+let lastJump: ((fade?: number) => void) | null = null
+
 export const sfx = {
+  /** The Super Saiyan aura: loops for as long as it's on. Returns a fade-out-and-stop. */
+  ssjAura: (): ((fade?: number) => void) => playClip('ssj-aura', 1.3, [0, 19.3]) ?? (() => {}),
   /** The kamehameha chant, from the first syllable; held past its end, its last stretch loops. */
   kameCharge: (): ((fade?: number) => void) => playClip('kame-charge', 2.4, [3.4, 6.0]) ?? sfx.waveCharge(),
   /** The kamehameha blast, from the moment it fires. Returns a fade-out for a beam cut short. */
@@ -106,19 +110,32 @@ export const sfx = {
     sfx.waveFire(power)
     return () => {}
   },
-  jump: () => tone({ from: 220, to: 520, dur: 0.12, vol: 0.18 }),
-  wallJump: () => tone({ from: 300, to: 700, dur: 0.1, vol: 0.18 }),
-  land: () => noise(0.06, 0.12, 900),
+  jump: () => {
+    // one whoosh at a time: a new jump cuts the last one short instead of stacking on it
+    lastJump?.(0.06)
+    lastJump = playClip('jump', 1.6)
+    if (!lastJump) tone({ from: 220, to: 520, dur: 0.12, vol: 0.18 })
+  },
+  wallJump: () => sfx.jump(),
+  /** Normal landings get a soft footstep; only a long fall gets the recorded impact. */
+  land: (hard = false) => {
+    if (!hard || !playClip('land', 2)) noise(0.06, 0.12, 900)
+  },
   coin: () => {
     tone({ from: 988, dur: 0.06, vol: 0.16 })
     tone({ from: 1319, dur: 0.14, vol: 0.16, delay: 0.06 })
   },
   gem: () => [784, 988, 1175, 1568].forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.14, vol: 0.3, delay: i * 0.05 })),
   blast: () => {
+    if (playClip('ki-blast', 1.5)) return
     tone({ type: 'sawtooth', from: 900, to: 140, dur: 0.22, vol: 0.14 })
     noise(0.12, 0.15, 3000)
   },
   bigBlast: () => {
+    if (playClip('ki-blast', 2.6)) {
+      tone({ type: 'sine', from: 90, to: 40, dur: 0.5, vol: 0.4 }) // a deeper body under the bigger shot
+      return
+    }
     tone({ type: 'sawtooth', from: 700, to: 60, dur: 0.5, vol: 0.2 })
     noise(0.35, 0.25, 2400)
   },
@@ -140,10 +157,13 @@ export const sfx = {
   /** Instant Transmission: a rising shimmer while sensing, then the vanish and the arrival. */
   sense: () => [880, 1320, 1760].forEach((f, i) => tone({ type: 'sine', from: f, to: f * 1.02, dur: 0.5, vol: 0.06, delay: i * 0.06 })),
   vanish: () => {
+    // the recorded Instant Transmission sound; its hit lands on the vanish and its tail on the arrival
+    if (playClip('instant-transmission', 2.2)) return
     tone({ type: 'sine', from: 400, to: 3200, dur: 0.14, vol: 0.22 })
     noise(0.08, 0.12, 6000)
   },
   arrive: () => {
+    if (clips.has('instant-transmission')) return // the recording already covers it
     tone({ type: 'sine', from: 2600, to: 500, dur: 0.18, vol: 0.2 })
     tone({ type: 'triangle', from: 130, to: 70, dur: 0.25, vol: 0.3 })
   },

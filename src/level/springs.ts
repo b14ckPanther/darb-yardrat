@@ -30,7 +30,7 @@ export function buildSprings(): Level {
 
   // ---- C. Meadow and the cracked pillar (x 37–66) ----
   b.ground(37, 66, 25)
-  b.sign(41, 24, 'Hold C to power up  ·  X fires a ki blast')
+  b.sign(41, 24, 'Hold SHIFT to power up  ·  X fires a ki blast  ·  hold E for the kamehameha')
   b.lantern(44, 24)
   b.sign(48, 24, 'Cracked stone hides things. Blast it.')
   b.fill(52, 18, 2, 7, 'C') // a cracked pillar, too tall to jump: blast it down to go on
