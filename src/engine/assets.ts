@@ -13,6 +13,7 @@ export type Assets = {
   rocks: GLTF
   plants: GLTF
   mountains: GLTF
+  dragonballs: GLTF
 }
 
 const base = import.meta.env.BASE_URL
@@ -21,8 +22,8 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
   const ktx2 = new KTX2Loader().setTranscoderPath(`${base}basis/`).detectSupport(renderer)
   const gltf = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder)
 
-  const files = ['owner', 'trees', 'rocks', 'plants', 'mountains'] as const
-  const weights = { owner: 1.8, trees: 0.9, rocks: 1.4, plants: 0.3, mountains: 1.3, anims: 0.5 }
+  const files = ['owner', 'trees', 'rocks', 'plants', 'mountains', 'dragonballs'] as const
+  const weights = { owner: 1.8, trees: 0.9, rocks: 1.4, plants: 0.3, mountains: 1.3, dragonballs: 5.7, anims: 0.5 }
   const total = Object.values(weights).reduce((a, b) => a + b, 0)
   const done: Record<string, number> = {}
   const report = () => onProgress(Object.entries(done).reduce((a, [k, v]) => a + v * weights[k as keyof typeof weights], 0) / total)
@@ -42,12 +43,12 @@ export async function loadAssets(renderer: THREE.WebGLRenderer, onProgress: (p: 
   done.anims = 1
   report()
 
-  const [hero, trees, rocks, plants, mountains] = models
+  const [hero, trees, rocks, plants, mountains, dragonballs] = models
   // Fit the clips to Nour's own legs, measured from the model's rest pose.
   hero.scene.updateMatrixWorld(true)
   const hips = hero.scene.getObjectByName('Hips')!
   const thigh = hero.scene.getObjectByName('ThighL')!
   const leg = thigh.getWorldPosition(new THREE.Vector3()).y
   const anims = buildLib(animBuf, hips.position.clone(), leg)
-  return { hero, anims, trees, rocks, plants, mountains }
+  return { hero, anims, trees, rocks, plants, mountains, dragonballs }
 }
