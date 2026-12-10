@@ -104,8 +104,7 @@ public/       models, animation data, audio clips, texture transcoder
 
 ## Status
 
-In build. Region 1 is playable from the start meadow to the shrine. More regions are planned. The recorded sound clips
-in `public/audio/` and one model need their sources and licences documented before the repository is made public.
+In build. Region 1 is playable from the start meadow to the shrine. More regions are planned.
 
 ## Credits
 
@@ -116,6 +115,8 @@ in `public/audio/` and one model need their sources and licences documented befo
   by [TheCopyArtist](https://sketchfab.com/TheCopyArtist), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Used
   as a reference only; the model is not included.
 - **Orb collectibles:** the seven collectible orbs are a Sketchfab model in `public/models/`. Its author and licence still need to be added.
+- **Sound clips:** the recorded effects in `public/audio/` are sound effects widely shared online, used in this
+  non-commercial side project. Everything else is synthesized in code.
 - **Motion capture:** clips from Mixamo, retargeted onto my avatar. The avatar was made with Avaturn.
 - **Trees, rocks, plants and mountains:** models from my own world project.
 - **Fonts:** Geist Sans, Geist Mono and Zen Old Mincho through Fontsource.
