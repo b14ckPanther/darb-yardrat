@@ -2,3 +2,5 @@ node_modules
 dist
 .vercel
 .env*
+src/assets/music/*
+!src/assets/music/README.md

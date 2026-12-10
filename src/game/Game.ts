@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { KAME_BLAST_TIME, KAME_CHARGE_TIME, sfx } from '../audio/sfx'
+import { Music } from '../audio/music'
 import { COL, KI } from '../config'
 import type { Assets } from '../engine/assets'
 import { Renderer } from '../engine/renderer'
@@ -125,6 +126,7 @@ export class Game {
 
   // Instant Transmission
   private sensing = false
+  private music = new Music((title) => this.hud.toast('♪', title))
 
   // The beam, Super Saiyan, flight
   private wave: Wave | null = null
@@ -273,6 +275,7 @@ export class Game {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('pointerdown', onKey)
       begin()
+      this.music.start()
     }
     setTimeout(() => {
       window.addEventListener('keydown', onKey)
@@ -306,6 +309,9 @@ export class Game {
     if (free && !this.wave && this.transforming <= 0) this.updateTransmission(a)
     if (free && !this.sensing) this.updatePowers(a, realDt)
     this.updateAura(realDt)
+    // the music steps back for the big moments
+    this.music.setDuck(this.wave ? 0.25 : this.transforming > 0 ? 0.3 : this.sensing ? 0.45 : 1)
+    this.music.update(realDt)
     if (this.started) {
       this.hero.update(heroDt, this.busy ? NO_INPUT : a, this.clock)
       if (!this.busy) {
