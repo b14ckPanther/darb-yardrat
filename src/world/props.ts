@@ -377,15 +377,103 @@ export function buildBanner() {
   return m
 }
 
-/** A ki blast: a white-hot core in a cyan shell. */
-export function buildBlast(big: boolean) {
+/**
+ * Golden, spiked hair: built in the head's own frame (facing +z, up +y, centred on the crown).
+ * The longest spikes sweep up and back; a few short ones frame the face.
+ */
+export function buildSuperHair() {
+  const g = new THREE.Group()
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffd45e, emissive: 0xffa816, emissiveIntensity: 0.55, roughness: 0.45, metalness: 0.1 })
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), mat)
+  cap.scale.set(1.02, 0.85, 1.12)
+  cap.position.set(0, -0.02, -0.01)
+  g.add(cap)
+  // [azimuth (0 = forward, 180 = back), elevation, length], degrees and metres
+  const spikes: Array<[number, number, number]> = [
+    [0, 72, 0.3], [35, 58, 0.27], [-35, 58, 0.27], [80, 45, 0.26], [-80, 45, 0.26],
+    [180, 50, 0.38], [145, 42, 0.35], [-145, 42, 0.35], [115, 32, 0.3], [-115, 32, 0.3],
+    [180, 18, 0.32], [160, 8, 0.27], [-160, 8, 0.27],
+    [15, 18, 0.17], [-15, 18, 0.17], [45, 12, 0.14], [-45, 12, 0.14],
+  ]
+  const up = new THREE.Vector3(0, 1, 0)
+  for (const [az, el, len] of spikes) {
+    const a = THREE.MathUtils.degToRad(az)
+    const e = THREE.MathUtils.degToRad(el)
+    const out = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e))
+    // sweep: everything bends up, and the back half bends further back
+    const d = out.clone().addScaledVector(up, 0.55).add(new THREE.Vector3(0, 0, az > 90 || az < -90 ? -0.35 : -0.1)).normalize()
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.048, len, 6), mat)
+    cone.geometry.translate(0, len / 2, 0)
+    cone.quaternion.setFromUnitVectors(up, d)
+    cone.position.copy(out).multiplyScalar(0.085)
+    g.add(cone)
+  }
+  g.traverse((m) => {
+    if ((m as THREE.Mesh).isMesh) m.castShadow = true
+  })
+  return g
+}
+
+/**
+ * The beam: a white-hot core, a cyan shell and a soft haze, each a unit-length tube along +x that is
+ * stretched to the beam's length, and a blazing tip where it lands.
+ */
+export function buildWaveBeam() {
+  const g = new THREE.Group()
+  const tube = (r: number) => {
+    const geo = new THREE.CylinderGeometry(r, r, 1, 28, 1, true)
+    geo.rotateZ(Math.PI / 2)
+    geo.translate(0.5, 0, 0)
+    return geo
+  }
+  const layer = (r: number, color: THREE.Color, opacity: number) => {
+    const m = new THREE.Mesh(
+      tube(r),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
+    )
+    g.add(m)
+    return m
+  }
+  const core = layer(0.15, new THREE.Color(1.5, 1.8, 1.9), 1)
+  const shell = layer(0.36, new THREE.Color(0.12, 0.75, 1.15), 0.5)
+  const haze = layer(0.6, new THREE.Color(0.03, 0.2, 0.38), 0.18)
+  const tip = new THREE.Group()
+  tip.add(
+    new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.8, 3), fog: false })),
+    new THREE.Mesh(
+      new THREE.SphereGeometry(0.95, 24, 16),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.3, 1.9), transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    ),
+    glow(COL.ki, 4, 0.7),
+  )
+  g.add(tip)
+  g.userData = { core, shell, haze, tip }
+  return g
+}
+
+/** The ball of ki gathered between the palms. */
+export function buildKiBall() {
+  const g = new THREE.Group()
+  g.add(
+    new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 5, 5), fog: false })),
+    new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 20, 14),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    ),
+    glow(COL.ki, 2.4, 1),
+  )
+  return g
+}
+
+/** A ki blast: a white-hot core in a cyan shell (gold when transformed). */
+export function buildBlast(big: boolean, gold = false) {
   const g = new THREE.Group()
   const r = big ? 0.42 : 0.22
   const core = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 3, 3) }))
   const shell = new THREE.Mesh(
     new THREE.SphereGeometry(r * 1.5, 20, 14),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.2, 2.8), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: gold ? new THREE.Color(3, 2, 0.5) : new THREE.Color(0.4, 2.2, 2.8), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
   )
-  g.add(core, shell, glow(COL.ki, big ? 4 : 2.2, 0.9))
+  g.add(core, shell, glow(gold ? COL.goldLight : COL.ki, big ? 4 : 2.2, 0.9))
   return g
 }

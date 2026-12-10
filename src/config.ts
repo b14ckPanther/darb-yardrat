@@ -44,6 +44,8 @@ export const MOVE = {
   wallJumpX: 8.2,
   wallJumpY: 14.5,
   wallJumpLock: 0.16, // after a wall jump, steering is briefly ignored so you actually leave the wall
+  flySpeed: 8.5,
+  flyAccel: 32,
 }
 
 export const KI = {
@@ -56,4 +58,8 @@ export const KI = {
   bigBlastSpeed: 17,
   transmissionCost: 35,
   transmissionRange: 34,
+  waveCost: 50, // the beam
+  superCost: 80, // transforming
+  superDrain: 2.5, // per second while transformed
+  flyDrain: 10, // per second while flying (half while transformed)
 }

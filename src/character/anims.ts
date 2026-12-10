@@ -22,6 +22,10 @@ export type ClipName =
 
 export type AnimLib = Map<string, THREE.AnimationClip>
 
+/** Root motion the clips carry, in metres for this body: how far a climb rises and reaches. */
+export type ClipMeta = { rise: number; dist: number; duration: number }
+export const clipMeta = new Map<string, ClipMeta>()
+
 /** The rest of the body the clips were baked on (visitor.glb): its hips and hip-joint height. */
 const VISITOR_HIPS: readonly [number, number, number] = [0, 0.91288, 0.01764]
 const VISITOR_LEG = 0.87128
@@ -54,6 +58,8 @@ export function buildLib(buf: ArrayBuffer, hipsRest: THREE.Vector3, leg: number)
       tracks.push(new THREE.QuaternionKeyframeTrack(`${b}.quaternion`, times, v))
     })
     lib.set(c.name, new THREE.AnimationClip(c.name, (n - 1) / c.fps, tracks))
+    const num = (key: string) => (typeof c.meta[key] === 'number' ? (c.meta[key] as number) : 0)
+    clipMeta.set(c.name, { rise: num('rise') * k, dist: num('dist') * k, duration: (n - 1) / c.fps })
   }
   return lib
 }
